@@ -1,0 +1,122 @@
+import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
+import {
+  decodeBase64ToBytes,
+  encodeBytesToBase64,
+  getServiceClient,
+  requireAuthUser,
+} from "../_shared/supabase.ts";
+
+const SHEET_MODEL =
+  Deno.env.get("GEMINI_SHEET_MODEL") ?? "gemini-3-pro-image";
+
+const CHARACTER_SHEET_PROMPT = `
+Convert the subject in the reference photo into a super-cute minimalist hand-drawn ink doodle mascot character sheet.
+Requirements:
+- Style: clean black hand-drawn felt-tip pen outlines, soft rounded chubby proportions (similar to cozy Taiwanese / Japanese desk calendar doodle mascots), mostly white fill with at most 1-2 muted pastel accent colors preserving recognizable traits of the subject.
+- Layout: pure solid white background (#FFFFFF), showing 2 clear views side by side (front view on left, slight 3/4 happy view on right) with generous white margin.
+- STRICTLY NO TEXT, NO LETTERS, NO NUMBERS, NO LABELS, NO WATERMARKS, NO FRAMES.
+`.trim();
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  try {
+    const user = await requireAuthUser(req);
+    if (!user) return errorResponse("Unauthorized", 401);
+
+    const apiKey = Deno.env.get("GEMINI_API_KEY");
+    if (!apiKey) return errorResponse("GEMINI_API_KEY not configured", 500);
+
+    const { raw_cutout_path, character_prompt_desc } = await req.json();
+    if (!raw_cutout_path) {
+      return errorResponse("raw_cutout_path is required", 400);
+    }
+
+    const supabase = getServiceClient();
+    const { data: blob, error: dlErr } = await supabase.storage
+      .from("avatars")
+      .download(raw_cutout_path);
+
+    if (dlErr || !blob) {
+      return errorResponse(`Failed to download raw cutout: ${dlErr?.message}`, 404);
+    }
+
+    const rawBytes = new Uint8Array(await blob.arrayBuffer());
+    const rawB64 = encodeBytesToBase64(rawBytes);
+
+    const promptText = character_prompt_desc
+      ? `${CHARACTER_SHEET_PROMPT}\nAdditional traits to preserve: ${character_prompt_desc}`
+      : CHARACTER_SHEET_PROMPT;
+
+    const geminiResp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${SHEET_MODEL}:generateContent?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { inlineData: { mimeType: "image/png", data: rawB64 } },
+                { text: promptText },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ["IMAGE"],
+          },
+        }),
+      },
+    );
+
+    if (!geminiResp.ok) {
+      const errText = await geminiResp.text();
+      return errorResponse(`Gemini API error: ${errText}`, 502);
+    }
+
+    const payload = await geminiResp.json();
+    const parts = payload?.candidates?.[0]?.content?.parts ?? [];
+    const imgPart = parts.find((p: { inlineData?: { data?: string } }) => p.inlineData?.data);
+    if (!imgPart?.inlineData?.data) {
+      return errorResponse("Gemini returned no image data", 502);
+    }
+
+    const sheetBytes = decodeBase64ToBytes(imgPart.inlineData.data);
+    const sheetPath = `${user.id}/character_sheet_${Date.now()}.png`;
+
+    const { error: uploadErr } = await supabase.storage
+      .from("avatars")
+      .upload(sheetPath, sheetBytes, {
+        contentType: "image/png",
+        upsert: true,
+      });
+
+    if (uploadErr) {
+      return errorResponse(`Upload failed: ${uploadErr.message}`, 500);
+    }
+
+    await supabase
+      .from("profiles")
+      .update({
+        raw_cutout_url: raw_cutout_path,
+        character_sheet_url: sheetPath,
+        character_prompt_desc: character_prompt_desc ?? null,
+      })
+      .eq("id", user.id);
+
+    const { data: signed } = await supabase.storage
+      .from("avatars")
+      .createSignedUrl(sheetPath, 3600);
+
+    return jsonResponse({
+      character_sheet_path: sheetPath,
+      signed_url: signed?.signedUrl ?? null,
+      model_used: SHEET_MODEL,
+    });
+  } catch (err) {
+    return errorResponse(String(err), 500);
+  }
+});

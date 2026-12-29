@@ -1,0 +1,22 @@
+project_id = "duo-calendar"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[storage]
+enabled = true
+file_size_limit = "10MiB"
+
+[auth]
+enabled = true
+site_url = "duocal://auth-callback"
+additional_redirect_urls = ["duocal://auth-callback"]
+enable_signup = true
