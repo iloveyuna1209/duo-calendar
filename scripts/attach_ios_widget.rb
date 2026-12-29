@@ -123,5 +123,14 @@ unless embed_phase.files_references.include?(product_ref)
   build_file.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy'] }
 end
 
+# CRITICAL (Xcode 15+): Embed App Extensions MUST run BEFORE "Thin Binary"
+# to prevent circular dependency: ProcessInfoPlistFile -> Copy .appex -> Thin Binary -> ProcessInfoPlistFile
+if runner_target.build_phases.any? { |p| p.respond_to?(:name) && p.name == 'Thin Binary' }
+  runner_target.build_phases.delete(embed_phase)
+  thin_idx = runner_target.build_phases.index { |p| p.respond_to?(:name) && p.name == 'Thin Binary' }
+  runner_target.build_phases.insert(thin_idx, embed_phase)
+  puts "[attach_ios_widget] Positioned 'Embed App Extensions' before 'Thin Binary' (index #{thin_idx})"
+end
+
 project.save
 puts "[attach_ios_widget] Successfully updated Runner.xcodeproj with #{swift_files.length} widget Swift files."
