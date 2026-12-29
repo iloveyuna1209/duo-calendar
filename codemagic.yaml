@@ -19,6 +19,13 @@ workflows:
         IOS_BUNDLE_ID: com.duocalendar.app
         IOS_WIDGET_BUNDLE_ID: com.duocalendar.app.DuoCalendarWidget
     scripts:
+      - name: Verify Supabase env vars are injected
+        script: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "ERROR: SUPABASE_URL or SUPABASE_ANON_KEY is empty! Ensure both are set in Codemagic Environment variable group 'supabase_prod'."
+            exit 1
+          fi
+          echo "OK: SUPABASE_URL is set (${#SUPABASE_URL} chars), SUPABASE_ANON_KEY is set (${#SUPABASE_ANON_KEY} chars)"
       - name: Install Flutter dependencies & run tests
         script: |
           cd app
@@ -72,6 +79,13 @@ workflows:
         distribution_type: app_store
         bundle_identifier: com.duocalendar.app
     scripts:
+      - name: Verify Supabase env vars are injected
+        script: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "ERROR: SUPABASE_URL or SUPABASE_ANON_KEY is empty! Ensure both are set in Codemagic Environment variable group 'supabase_prod'."
+            exit 1
+          fi
+          echo "OK: SUPABASE_URL is set (${#SUPABASE_URL} chars), SUPABASE_ANON_KEY is set (${#SUPABASE_ANON_KEY} chars)"
       - name: Install Flutter dependencies & run tests
         script: |
           cd app

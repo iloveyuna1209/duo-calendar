@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../services/supabase_sync_service.dart';
 
 /// Google OAuth login screen (Supabase PKCE via `duocal://auth-callback`).
 /// Compatible with Free Apple ID sideloading (no Sign in with Apple entitlement required).
@@ -21,6 +22,13 @@ class _LoginScreenState extends State<LoginScreen> {
   String? _error;
 
   Future<void> _signInWithGoogle() async {
+    if (!SupabaseSyncService.isInitialized) {
+      setState(() {
+        _error = '此建置檔未注入 SUPABASE_URL / SUPABASE_ANON_KEY，請確認 Codemagic 的 supabase_prod 環境變數後重新建置 IPA。';
+      });
+      return;
+    }
+
     setState(() {
       _loading = true;
       _error = null;
