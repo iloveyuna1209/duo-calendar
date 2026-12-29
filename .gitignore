@@ -1,21 +1,17 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Environment files
 .env
 .env.local
-*.p8
-*.p12
-*.mobileprovision
+.env.*.local
 
-# Flutter / Dart
-app/.dart_tool/
-app/.flutter-plugins
-app/.flutter-plugins-dependencies
-app/build/
-app/.packages
-app/ios/Pods/
-app/ios/.symlinks/
-app/android/.gradle/
-
-# OS / IDE
+# OS & editor files
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+*.log

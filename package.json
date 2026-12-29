@@ -1,0 +1,31 @@
+{
+  "name": "duo-calendar-pwa",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "雙人互動年曆 PWA — 手繪風雙人互動年曆網頁應用程式（React + Vite + Supabase + Gemini）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "~5.7.3",
+    "vite": "^6.1.1",
+    "vite-plugin-pwa": "^0.21.1",
+    "vitest": "^3.0.6"
+  }
+}

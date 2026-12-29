@@ -1,0 +1,194 @@
+[
+  {
+    "id": "default_paper",
+    "name": "極簡手繪白紙",
+    "calendar_rule": null,
+    "milestone_day": null,
+    "priority": 1,
+    "tokens": {
+      "bgHex": "#FDFCF9",
+      "bgGradientEndHex": "#F8F6F0",
+      "inkHex": "#1F1F1F",
+      "mutedInkHex": "#6E6A63",
+      "accentHex": "#E88D67",
+      "frameStyle": "none",
+      "holidayTag": null
+    }
+  },
+  {
+    "id": "holiday_new_year",
+    "name": "元旦晨光",
+    "calendar_rule": { "type": "gregorian", "month": 1, "day": 1 },
+    "milestone_day": null,
+    "priority": 50,
+    "tokens": {
+      "bgHex": "#FFF8EB",
+      "bgGradientEndHex": "#FCE9C7",
+      "inkHex": "#2C241B",
+      "mutedInkHex": "#7A6855",
+      "accentHex": "#D96B43",
+      "frameStyle": "confetti",
+      "holidayTag": "new_year"
+    }
+  },
+  {
+    "id": "holiday_lunar_new_year",
+    "name": "農曆新年紅紙",
+    "calendar_rule": { "type": "lunar", "month": 1, "day": 1, "spanDays": 5 },
+    "milestone_day": null,
+    "priority": 60,
+    "tokens": {
+      "bgHex": "#FFF0EC",
+      "bgGradientEndHex": "#FADAD2",
+      "inkHex": "#4A1815",
+      "mutedInkHex": "#8C4A45",
+      "accentHex": "#C93B32",
+      "frameStyle": "lantern_border",
+      "holidayTag": "lunar_new_year"
+    }
+  },
+  {
+    "id": "holiday_valentines",
+    "name": "情人節粉彩",
+    "calendar_rule": { "type": "gregorian", "month": 2, "day": 14 },
+    "milestone_day": null,
+    "priority": 55,
+    "tokens": {
+      "bgHex": "#FFF1F4",
+      "bgGradientEndHex": "#FCE0E8",
+      "inkHex": "#3A1F28",
+      "mutedInkHex": "#855A68",
+      "accentHex": "#D95D7E",
+      "frameStyle": "heart_doodle",
+      "holidayTag": "valentines"
+    }
+  },
+  {
+    "id": "holiday_dragon_boat",
+    "name": "端午艾草綠",
+    "calendar_rule": { "type": "lunar", "month": 5, "day": 5 },
+    "milestone_day": null,
+    "priority": 50,
+    "tokens": {
+      "bgHex": "#F1F7F1",
+      "bgGradientEndHex": "#DDECE0",
+      "inkHex": "#1F3325",
+      "mutedInkHex": "#597361",
+      "accentHex": "#4A8B5C",
+      "frameStyle": "leaf_border",
+      "holidayTag": "dragon_boat"
+    }
+  },
+  {
+    "id": "holiday_mid_autumn",
+    "name": "中秋月夜藍",
+    "calendar_rule": { "type": "lunar", "month": 8, "day": 15 },
+    "milestone_day": null,
+    "priority": 55,
+    "tokens": {
+      "bgHex": "#232B42",
+      "bgGradientEndHex": "#192033",
+      "inkHex": "#F9F7F2",
+      "mutedInkHex": "#B9C0D4",
+      "accentHex": "#F2C96B",
+      "frameStyle": "moon_stars",
+      "holidayTag": "mid_autumn"
+    }
+  },
+  {
+    "id": "holiday_halloween",
+    "name": "萬聖節南瓜夜",
+    "calendar_rule": { "type": "gregorian", "month": 10, "day": 31 },
+    "milestone_day": null,
+    "priority": 50,
+    "tokens": {
+      "bgHex": "#2C2438",
+      "bgGradientEndHex": "#1F1929",
+      "inkHex": "#FAF5EE",
+      "mutedInkHex": "#C2B6CF",
+      "accentHex": "#EB8A3E",
+      "frameStyle": "spooky_doodle",
+      "holidayTag": "halloween"
+    }
+  },
+  {
+    "id": "holiday_christmas",
+    "name": "聖誕暖冬松針",
+    "calendar_rule": { "type": "gregorian", "month": 12, "day": 25 },
+    "milestone_day": null,
+    "priority": 55,
+    "tokens": {
+      "bgHex": "#F2F6F1",
+      "bgGradientEndHex": "#E3EDE2",
+      "inkHex": "#1E3024",
+      "mutedInkHex": "#566E5E",
+      "accentHex": "#C44536",
+      "frameStyle": "holly_snow",
+      "holidayTag": "christmas"
+    }
+  },
+  {
+    "id": "milestone_7",
+    "name": "連動 7 天小紙花",
+    "calendar_rule": null,
+    "milestone_day": 7,
+    "priority": 40,
+    "tokens": {
+      "bgHex": "#FFFDF5",
+      "bgGradientEndHex": "#F9F2DC",
+      "inkHex": "#24211C",
+      "mutedInkHex": "#756D60",
+      "accentHex": "#E09F3E",
+      "frameStyle": "dashed_celebrate",
+      "holidayTag": "milestone_7"
+    }
+  },
+  {
+    "id": "milestone_30",
+    "name": "連動 30 天紙膠帶",
+    "calendar_rule": null,
+    "milestone_day": 30,
+    "priority": 42,
+    "tokens": {
+      "bgHex": "#F8F4FF",
+      "bgGradientEndHex": "#ECE4FA",
+      "inkHex": "#272033",
+      "mutedInkHex": "#6B6180",
+      "accentHex": "#8E6CEF",
+      "frameStyle": "washi_rainbow",
+      "holidayTag": "milestone_30"
+    }
+  },
+  {
+    "id": "milestone_100",
+    "name": "連動 100 天金箔手繪",
+    "calendar_rule": null,
+    "milestone_day": 100,
+    "priority": 45,
+    "tokens": {
+      "bgHex": "#FCF7EA",
+      "bgGradientEndHex": "#F4E7C5",
+      "inkHex": "#2B2417",
+      "mutedInkHex": "#786A4D",
+      "accentHex": "#C7962E",
+      "frameStyle": "gold_foil",
+      "holidayTag": "milestone_100"
+    }
+  },
+  {
+    "id": "milestone_365",
+    "name": "連動 365 天週年紀念",
+    "calendar_rule": null,
+    "milestone_day": 365,
+    "priority": 48,
+    "tokens": {
+      "bgHex": "#FFF4F2",
+      "bgGradientEndHex": "#FBE3DC",
+      "inkHex": "#2E1C19",
+      "mutedInkHex": "#7E5D57",
+      "accentHex": "#D95F4B",
+      "frameStyle": "anniversary_ribbon",
+      "holidayTag": "milestone_365"
+    }
+  }
+]
