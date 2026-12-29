@@ -1,10 +1,16 @@
+import 'dart:async';
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'core/bridge/widget_sync_bridge.dart';
+import 'core/routing/deep_link_router.dart';
 import 'features/ai_studio/ai_studio_screen.dart';
+import 'features/auth/login_screen.dart';
 import 'features/calendar_home/calendar_home_screen.dart';
 import 'features/compose/doodle_canvas.dart';
+import 'services/supabase_sync_service.dart';
+
+bool _supabaseReady = false;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,10 +18,13 @@ Future<void> main() async {
   const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
   const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
   if (supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty) {
-    await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
+    await Supabase.initialize(
+      url: supabaseUrl,
+      anonKey: supabaseAnonKey,
+    );
+    _supabaseReady = true;
   }
 
-  await WidgetSyncBridge.initialize();
   runApp(const ProviderScope(child: DuoCalendarApp()));
 }
 
@@ -35,7 +44,46 @@ class DuoCalendarApp extends StatelessWidget {
           surface: const Color(0xFFFDFCF9),
         ),
       ),
-      home: const _RootShell(),
+      home: const _AuthGate(),
+    );
+  }
+}
+
+class _AuthGate extends StatefulWidget {
+  const _AuthGate();
+
+  @override
+  State<_AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<_AuthGate> {
+  bool _offlineDemo = false;
+  StreamSubscription<AuthState>? _authSub;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_supabaseReady) {
+      _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final signedIn = SupabaseSyncService.currentUser != null;
+    if (signedIn || _offlineDemo) {
+      return const _RootShell();
+    }
+    return LoginScreen(
+      onContinueOfflineDemo: () => setState(() => _offlineDemo = true),
     );
   }
 }
@@ -49,12 +97,41 @@ class _RootShell extends StatefulWidget {
 
 class _RootShellState extends State<_RootShell> {
   int _index = 0;
+  StreamSubscription<Uri>? _linkSub;
 
   static const _pages = [
     CalendarHomeScreen(),
     AiStudioScreen(),
     DoodleCheerScreen(),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    final appLinks = AppLinks();
+    _linkSub = appLinks.uriLinkStream.listen(_handleDeepLink);
+  }
+
+  void _handleDeepLink(Uri uri) {
+    final route = DeepLinkRoute.parse(uri);
+    if (!mounted) return;
+    switch (route.destination) {
+      case DeepLinkDestination.aiStudio:
+        setState(() => _index = 1);
+      case DeepLinkDestination.composeCheer:
+      case DeepLinkDestination.composeTasks:
+        setState(() => _index = 2);
+      case DeepLinkDestination.home:
+      case DeepLinkDestination.milestones:
+        setState(() => _index = 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _linkSub?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

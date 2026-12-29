@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/engines/contrast_helper.dart';
 import '../../core/engines/linked_days_calculator.dart';
 import '../../core/engines/lunar_calendar.dart';
 import '../../core/models/models.dart';
+import '../../services/supabase_sync_service.dart';
 
 /// Home screen showing a faithful live preview of the iOS systemLarge
-/// hand-drawn desk calendar card (date top-left, weekday + lunar top-right,
-/// centered illustration, handwritten warm quote bottom).
+/// hand-drawn desk calendar card + Free-Apple-ID Widget Sync Code bar.
 class CalendarHomeScreen extends StatefulWidget {
   const CalendarHomeScreen({super.key});
 
@@ -19,6 +21,10 @@ class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
   UserStatusKind _myStatus = UserStatusKind.free;
   String _customBgHex = '#FDFCF9';
   int _pokeBounceTick = 0;
+  String? _widgetSyncCode;
+  bool _syncing = false;
+
+  static const _todayQuote = '慢慢來也沒關係，每一步都在算數。';
 
   static const _presetColors = [
     '#FDFCF9', // 手繪白紙
@@ -28,6 +34,51 @@ class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
     '#EEF3FA', // 晴空藍
     '#232B42', // 月夜深藍（測試 WCAG 自動白墨水）
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    final profile = await SupabaseSyncService.fetchMyProfile();
+    if (!mounted || profile == null) return;
+    setState(() {
+      _widgetSyncCode = profile['widget_sync_code'] as String?;
+      _myStatus = UserStatusKind.fromCode(profile['current_status'] as String?);
+      _customBgHex = profile['custom_bg_hex'] as String? ?? '#FDFCF9';
+    });
+  }
+
+  Future<void> _syncNow() async {
+    if (SupabaseSyncService.currentUser == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('目前為單機預覽模式，登入 Google 帳號後即可同步至 iPhone Widget')),
+      );
+      return;
+    }
+
+    setState(() => _syncing = true);
+    try {
+      await SupabaseSyncService.syncWidgetStateToCloud(
+        quoteText: _todayQuote,
+        status: _myStatus,
+        customBgHex: _customBgHex,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已預繪手寫語錄 PNG 並同步至雲端，iPhone Widget 刷新即可顯示！')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('同步失敗：$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -56,12 +107,70 @@ class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
                 '雙人互動年曆',
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
               ),
-              Chip(
-                label: Text('🔥 連動第 $linkedDays 天'),
-                backgroundColor: const Color(0xFFFFEFE6),
+              Row(
+                children: [
+                  Chip(
+                    label: Text('🔥 連動第 $linkedDays 天'),
+                    backgroundColor: const Color(0xFFFFEFE6),
+                  ),
+                  if (SupabaseSyncService.currentUser != null)
+                    IconButton(
+                      tooltip: '登出 Google',
+                      icon: const Icon(Icons.logout_rounded, size: 20),
+                      onPressed: () => Supabase.instance.client.auth.signOut(),
+                    ),
+                ],
               ),
             ],
           ),
+          const SizedBox(height: 12),
+
+          // Widget Sync Code Banner (Free Apple ID / No-App-Group Bridge)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.black12),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.widgets_outlined, size: 20, color: Color(0xFFE88D67)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'iPhone 小工具綁定碼（長按桌面 Widget → 編輯小工具貼上）',
+                        style: TextStyle(fontSize: 11, color: Colors.black54),
+                      ),
+                      Text(
+                        _widgetSyncCode ?? '登入 Google 後自動產生 8 碼',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_widgetSyncCode != null)
+                  IconButton(
+                    tooltip: '複製綁定碼',
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: _widgetSyncCode!));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('已複製 Widget 綁定碼')),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+
           const SizedBox(height: 16),
 
           // Faithful systemLarge Widget Preview Card
@@ -83,7 +192,6 @@ class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
               padding: const EdgeInsets.all(22),
               child: Column(
                 children: [
-                  // Top Bar: JAN. 25 (left) | Weekday + Lunar (right)
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -126,7 +234,6 @@ class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
                     ],
                   ),
 
-                  // Center AI Character Stage (Tap to Poke)
                   Expanded(
                     child: GestureDetector(
                       onTap: () => setState(() => _pokeBounceTick++),
@@ -151,20 +258,18 @@ class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
                     ),
                   ),
 
-                  // Bottom Quote Slot
                   Text(
-                    '慢慢來也沒關係，每一步都在算數。',
+                    _todayQuote,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w500,
+                      fontFamily: 'HandwrittenTC',
+                      fontSize: 22,
                       color: inkColor,
                       letterSpacing: 1.1,
                     ),
                   ),
                   const SizedBox(height: 10),
 
-                  // Compact Status Pill Bar
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
@@ -173,15 +278,25 @@ class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
                         inkColor: inkColor,
                       ),
                       const SizedBox(width: 8),
-                      _StatusBadge(
-                        text: 'TA 🟢 有空',
-                        inkColor: inkColor,
-                      ),
+                      _StatusBadge(text: 'TA 🟢 有空', inkColor: inkColor),
                     ],
                   ),
                 ],
               ),
             ),
+          ),
+
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _syncing ? null : _syncNow,
+            icon: _syncing
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.cloud_upload_outlined),
+            label: const Text('預繪手寫字 PNG 並同步到 iPhone Widget'),
           ),
 
           const SizedBox(height: 20),
@@ -202,8 +317,10 @@ class _CalendarHomeScreenState extends State<CalendarHomeScreen> {
           ),
 
           const SizedBox(height: 20),
-          const Text('自訂小工具背景色（自動 WCAG 墨水對比）',
-              style: TextStyle(fontWeight: FontWeight.w600)),
+          const Text(
+            '自訂小工具背景色（自動 WCAG 墨水對比）',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 10),
           Row(
             children: _presetColors.map((hex) {

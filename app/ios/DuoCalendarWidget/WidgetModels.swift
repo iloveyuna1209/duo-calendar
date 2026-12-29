@@ -1,10 +1,21 @@
 import Foundation
 import SwiftUI
+import UIKit
 
-enum AppGroupConfig {
-  static let suiteName = "group.com.duocalendar.app"
+enum WidgetConfig {
   static let widgetKind = "DuoCalendarWidget"
   static let snapshotKey = "widget_snapshot_json"
+  static let syncCodeKey = "widget_sync_code"
+
+  static var supabaseUrl: String {
+    (Bundle.main.object(forInfoDictionaryKey: "SUPABASE_URL") as? String ?? "")
+      .trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+  }
+
+  static var supabaseAnonKey: String {
+    (Bundle.main.object(forInfoDictionaryKey: "SUPABASE_ANON_KEY") as? String ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
 }
 
 struct WidgetThemeTokens: Codable {
@@ -41,7 +52,9 @@ struct WidgetSnapshotDTO: Codable {
   var entryDate: String
   var quoteText: String
   var quotePngRelPath: String
+  var quotePngUrl: String?
   var illustrationPngRelPath: String?
+  var illustrationUrl: String?
   var theme: WidgetThemeTokens
   var linkedSinceDate: String?
   var linkedDays: Int
@@ -54,7 +67,7 @@ struct WidgetSnapshotDTO: Codable {
   var partnerStatusLabel: String?
   var partnerStatusExpiresAtIso: String?
   var latestCheerText: String?
-  var latestDoodlePngRelPath: String?
+  var latestDoodleUrl: String?
   var pinnedTasks: [WidgetTaskDTO]
   var viewMode: String
   var showLunar: Bool
@@ -62,22 +75,24 @@ struct WidgetSnapshotDTO: Codable {
 
   static let placeholder = WidgetSnapshotDTO(
     entryDate: "2026-12-29",
-    quoteText: "慢慢來也沒關係，每一步都在算數。",
-    quotePngRelPath: "rendered/quote_2026-12-29.png",
-    illustrationPngRelPath: nil,
+    quoteText: "長按小工具 → 編輯小工具，貼上 App 內的 8 碼綁定碼即可連動。",
+    quotePngRelPath: "quote.png",
+    quotePngUrl: nil,
+    illustrationPngRelPath: "illustration.png",
+    illustrationUrl: nil,
     theme: .defaultPaper,
-    linkedSinceDate: "2026-11-18",
-    linkedDays: 42,
+    linkedSinceDate: nil,
+    linkedDays: 0,
     myName: "我",
     myStatus: "free",
     myStatusLabel: "有空",
     myStatusExpiresAtIso: nil,
-    partnerName: "TA",
-    partnerStatus: "free",
-    partnerStatusLabel: "有空",
+    partnerName: nil,
+    partnerStatus: nil,
+    partnerStatusLabel: nil,
     partnerStatusExpiresAtIso: nil,
-    latestCheerText: "今天也要加油喔！",
-    latestDoodlePngRelPath: nil,
+    latestCheerText: nil,
+    latestDoodleUrl: nil,
     pinnedTasks: [],
     viewMode: "dual",
     showLunar: true,
@@ -85,11 +100,27 @@ struct WidgetSnapshotDTO: Codable {
   )
 }
 
+/// Self-contained Widget cache (uses Widget's own sandbox + cachesDirectory —
+/// 100% compatible with Free Apple ID sideloading with zero App Group entitlement).
 enum SharedWidgetStore {
+  private static var cacheDir: URL {
+    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+  }
+
+  static func loadSyncCode() -> String {
+    UserDefaults.standard.string(forKey: WidgetConfig.syncCodeKey) ?? ""
+  }
+
+  static func saveSyncCode(_ code: String) {
+    let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    if !trimmed.isEmpty {
+      UserDefaults.standard.set(trimmed, forKey: WidgetConfig.syncCodeKey)
+    }
+  }
+
   static func loadSnapshot() -> WidgetSnapshotDTO {
     guard
-      let defaults = UserDefaults(suiteName: AppGroupConfig.suiteName),
-      let jsonStr = defaults.string(forKey: AppGroupConfig.snapshotKey),
+      let jsonStr = UserDefaults.standard.string(forKey: WidgetConfig.snapshotKey),
       let data = jsonStr.data(using: .utf8),
       let dto = try? JSONDecoder().decode(WidgetSnapshotDTO.self, from: data)
     else {
@@ -100,23 +131,30 @@ enum SharedWidgetStore {
 
   static func saveSnapshot(_ snapshot: WidgetSnapshotDTO) {
     guard
-      let defaults = UserDefaults(suiteName: AppGroupConfig.suiteName),
       let data = try? JSONEncoder().encode(snapshot),
       let jsonStr = String(data: data, encoding: .utf8)
     else { return }
-    defaults.set(jsonStr, forKey: AppGroupConfig.snapshotKey)
+    UserDefaults.standard.set(jsonStr, forKey: WidgetConfig.snapshotKey)
+  }
+
+  static func cacheFileUrl(name: String) -> URL {
+    cacheDir.appendingPathComponent(name)
+  }
+
+  static func loadCachedImage(name: String) -> UIImage? {
+    let url = cacheFileUrl(name: name)
+    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    return UIImage(contentsOfFile: url.path)
   }
 
   static func loadImage(relativePath: String?) -> UIImage? {
-    guard
-      let rel = relativePath,
-      let defaults = UserDefaults(suiteName: AppGroupConfig.suiteName),
-      let fullPath = defaults.string(forKey: "asset:\(rel)")
-    else { return nil }
-    return UIImage(contentsOfFile: fullPath)
+    guard let rel = relativePath else { return nil }
+    if rel.contains("quote") {
+      return loadCachedImage(name: "quote.png")
+    }
+    return loadCachedImage(name: "illustration.png")
   }
 
-  /// Offline pure linked-days recalculation at midnight
   static func recomputeLinkedDays(linkedSinceIso: String?, on date: Date) -> Int {
     guard let iso = linkedSinceIso else { return 0 }
     let fmt = DateFormatter()
@@ -128,7 +166,6 @@ enum SharedWidgetStore {
     return max(0, diff + 1)
   }
 
-  /// Traditional Chinese lunar label using built-in Foundation Chinese calendar (zero extra size)
   static func chineseLunarString(for date: Date) -> String {
     let cal = Calendar(identifier: .chinese)
     let comps = cal.dateComponents([.month, .day, .isLeapMonth], from: date)
@@ -150,6 +187,80 @@ enum SharedWidgetStore {
     let w = Calendar(identifier: .gregorian).component(.weekday, from: date)
     let names = ["", "星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"]
     return names[min(max(w, 1), 7)]
+  }
+}
+
+/// Direct HTTPS client to Supabase `widget-feed` Edge Function.
+enum WidgetRemoteClient {
+  static func fetchAndCache(syncCode: String) async -> WidgetSnapshotDTO? {
+    let code = syncCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    let baseUrl = WidgetConfig.supabaseUrl
+    let anonKey = WidgetConfig.supabaseAnonKey
+    guard !code.isEmpty, !baseUrl.isEmpty, !baseUrl.contains("__SUPABASE_URL__"),
+          let url = URL(string: "\(baseUrl)/functions/v1/widget-feed?code=\(code)")
+    else {
+      return nil
+    }
+
+    var req = URLRequest(url: url)
+    req.timeoutInterval = 12
+    req.setValue(anonKey, forHTTPHeaderField: "apikey")
+    req.setValue("Bearer \(anonKey)", forHTTPHeaderField: "Authorization")
+
+    do {
+      let (data, response) = try await URLSession.shared.data(for: req)
+      guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        return nil
+      }
+      var dto = try JSONDecoder().decode(WidgetSnapshotDTO.self, from: data)
+      dto.quotePngRelPath = "quote.png"
+      dto.illustrationPngRelPath = "illustration.png"
+
+      // Download & cache pre-rendered PNGs into Widget sandbox cache
+      if let quoteUrlStr = dto.quotePngUrl, let quoteUrl = URL(string: quoteUrlStr) {
+        await downloadToCache(from: quoteUrl, fileName: "quote.png")
+      }
+      if let illusUrlStr = dto.illustrationUrl, let illusUrl = URL(string: illusUrlStr) {
+        await downloadToCache(from: illusUrl, fileName: "illustration.png")
+      }
+
+      SharedWidgetStore.saveSnapshot(dto)
+      return dto
+    } catch {
+      return nil
+    }
+  }
+
+  static func postAction(action: String, taskId: String? = nil) async {
+    let code = SharedWidgetStore.loadSyncCode()
+    let baseUrl = WidgetConfig.supabaseUrl
+    let anonKey = WidgetConfig.supabaseAnonKey
+    guard !code.isEmpty, !baseUrl.isEmpty, !baseUrl.contains("__SUPABASE_URL__"),
+          let url = URL(string: "\(baseUrl)/functions/v1/widget-feed")
+    else { return }
+
+    var req = URLRequest(url: url)
+    req.httpMethod = "POST"
+    req.timeoutInterval = 8
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.setValue(anonKey, forHTTPHeaderField: "apikey")
+    req.setValue("Bearer \(anonKey)", forHTTPHeaderField: "Authorization")
+
+    var payload: [String: String] = ["code": code, "action": action]
+    if let tid = taskId { payload["task_id"] = tid }
+    req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+    _ = try? await URLSession.shared.data(for: req)
+  }
+
+  private static func downloadToCache(from url: URL, fileName: String) async {
+    do {
+      let (data, resp) = try await URLSession.shared.data(from: url)
+      guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return }
+      try data.write(to: SharedWidgetStore.cacheFileUrl(name: fileName), options: .atomic)
+    } catch {
+      // Keep previous cached asset on transient network failure
+    }
   }
 }
 

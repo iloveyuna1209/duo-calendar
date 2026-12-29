@@ -6,18 +6,30 @@ struct DuoCalendarEntry: TimelineEntry {
   let snapshot: WidgetSnapshotDTO
 }
 
-struct CalendarTimelineProvider: TimelineProvider {
+struct CalendarTimelineProvider: AppIntentTimelineProvider {
+  typealias Entry = DuoCalendarEntry
+  typealias Intent = DuoCalendarConfigIntent
+
   func placeholder(in context: Context) -> DuoCalendarEntry {
     DuoCalendarEntry(date: Date(), snapshot: .placeholder)
   }
 
-  func getSnapshot(in context: Context, completion: @escaping (DuoCalendarEntry) -> Void) {
-    completion(DuoCalendarEntry(date: Date(), snapshot: SharedWidgetStore.loadSnapshot()))
+  func snapshot(for configuration: DuoCalendarConfigIntent, in context: Context) async -> DuoCalendarEntry {
+    DuoCalendarEntry(date: Date(), snapshot: SharedWidgetStore.loadSnapshot())
   }
 
-  func getTimeline(in context: Context, completion: @escaping (Timeline<DuoCalendarEntry>) -> Void) {
+  func timeline(for configuration: DuoCalendarConfigIntent, in context: Context) async -> Timeline<DuoCalendarEntry> {
     let now = Date()
-    var current = SharedWidgetStore.loadSnapshot()
+    let configuredCode = configuration.syncCode.trimmingCharacters(in: .whitespacesAndNewlines)
+    let activeCode = configuredCode.isEmpty ? SharedWidgetStore.loadSyncCode() : configuredCode
+    if !activeCode.isEmpty {
+      SharedWidgetStore.saveSyncCode(activeCode)
+    }
+
+    // Fetch live snapshot from Supabase (falls back cleanly to cached snapshot if offline)
+    var current = await WidgetRemoteClient.fetchAndCache(syncCode: activeCode)
+      ?? SharedWidgetStore.loadSnapshot()
+
     current.linkedDays = SharedWidgetStore.recomputeLinkedDays(
       linkedSinceIso: current.linkedSinceDate,
       on: now
@@ -37,7 +49,7 @@ struct CalendarTimelineProvider: TimelineProvider {
       entries.append(DuoCalendarEntry(date: expDate, snapshot: reverted))
     }
 
-    // Schedule offline midnight swap entry so date, lunar & linked_days flip at 00:00 sharp
+    // Schedule offline midnight swap entry
     let cal = Calendar.current
     if let tomorrowMidnight = cal.nextDate(
       after: now,
@@ -47,21 +59,17 @@ struct CalendarTimelineProvider: TimelineProvider {
       var nextDay = current
       let fmt = DateFormatter()
       fmt.dateFormat = "yyyy-MM-dd"
-      let nextIso = fmt.string(from: tomorrowMidnight)
-      nextDay.entryDate = nextIso
-      nextDay.quotePngRelPath = "rendered/quote_\(nextIso).png"
-      nextDay.illustrationPngRelPath = "illustrations/\(nextIso).png"
+      nextDay.entryDate = fmt.string(from: tomorrowMidnight)
       nextDay.linkedDays = SharedWidgetStore.recomputeLinkedDays(
         linkedSinceIso: current.linkedSinceDate,
         on: tomorrowMidnight
       )
       nextDay.pokeCountToday = 0
       entries.append(DuoCalendarEntry(date: tomorrowMidnight, snapshot: nextDay))
-
-      completion(Timeline(entries: entries.sorted { $0.date < $1.date }, policy: .after(tomorrowMidnight)))
-      return
     }
 
-    completion(Timeline(entries: entries, policy: .atEnd))
+    // Refresh every 20 minutes on Free Apple ID (no APNs push required)
+    let nextRefresh = now.addingTimeInterval(20 * 60)
+    return Timeline(entries: entries.sorted { $0.date < $1.date }, policy: .after(nextRefresh))
   }
 }

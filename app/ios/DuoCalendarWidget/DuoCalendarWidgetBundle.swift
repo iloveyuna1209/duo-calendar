@@ -18,21 +18,19 @@ struct DuoCalendarWidgetView: View {
 }
 
 struct DuoCalendarWidget: Widget {
-  let kind: String = AppGroupConfig.widgetKind
+  let kind: String = WidgetConfig.widgetKind
 
   var body: some WidgetConfiguration {
-    let config = StaticConfiguration(kind: kind, provider: CalendarTimelineProvider()) { entry in
+    AppIntentConfiguration(
+      kind: kind,
+      intent: DuoCalendarConfigIntent.self,
+      provider: CalendarTimelineProvider()
+    ) { entry in
       DuoCalendarWidgetView(entry: entry)
     }
     .configurationDisplayName("雙人互動年曆")
     .description("手繪風每日 AI 角色語錄、對方即時狀態與連動天數。")
     .supportedFamilies([.systemLarge, .systemMedium])
-
-    if #available(iOS 26.0, *) {
-      return config.pushHandler(DuoWidgetPushHandler.self)
-    } else {
-      return config
-    }
   }
 }
 
