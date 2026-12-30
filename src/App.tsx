@@ -70,6 +70,7 @@ export function App() {
   const [activePage, setActivePage] = useState<PageKey>('home');
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const loadedDateRef = useRef<string>(formatLocalIsoDate());
 
   const showToast = useCallback((message: string) => {
     if (toastTimerRef.current !== null) {
@@ -129,6 +130,7 @@ export function App() {
 
   const refreshCloudWorkspace = useCallback(
     async (userId: string) => {
+      loadedDateRef.current = formatLocalIsoDate();
       setLoadingWorkspace(true);
       setWorkspaceError(null);
       try {
@@ -150,10 +152,67 @@ export function App() {
     if (session?.user?.id) {
       refreshCloudWorkspace(session.user.id);
     } else if (demoMode) {
+      loadedDateRef.current = formatLocalIsoDate();
       setWorkspace(loadDemoState());
     } else {
       setWorkspace(null);
     }
+  }, [session?.user?.id, demoMode, refreshCloudWorkspace]);
+
+  // Auto-refresh when crossing local midnight (00:00) or resuming PWA on a new day
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId && !demoMode) return;
+
+    const syncIfDateChanged = () => {
+      const currentIso = formatLocalIsoDate();
+      if (currentIso === loadedDateRef.current) return;
+      loadedDateRef.current = currentIso;
+      if (userId) {
+        refreshCloudWorkspace(userId);
+      } else if (demoMode) {
+        setWorkspace(loadDemoState());
+      }
+    };
+
+    let midnightTimer: number | null = null;
+    const scheduleNextMidnight = () => {
+      if (midnightTimer !== null) window.clearTimeout(midnightTimer);
+      const now = new Date();
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        2,
+      );
+      const delayMs = Math.max(1000, nextMidnight.getTime() - now.getTime());
+      midnightTimer = window.setTimeout(() => {
+        syncIfDateChanged();
+        scheduleNextMidnight();
+      }, delayMs);
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncIfDateChanged();
+      }
+    };
+
+    scheduleNextMidnight();
+    const fallbackInterval = window.setInterval(syncIfDateChanged, 60_000);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', syncIfDateChanged);
+    window.addEventListener('pageshow', syncIfDateChanged);
+
+    return () => {
+      if (midnightTimer !== null) window.clearTimeout(midnightTimer);
+      window.clearInterval(fallbackInterval);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', syncIfDateChanged);
+      window.removeEventListener('pageshow', syncIfDateChanged);
+    };
   }, [session?.user?.id, demoMode, refreshCloudWorkspace]);
 
   // Supabase Realtime sync for partner updates
