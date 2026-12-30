@@ -40,17 +40,13 @@ import {
   type ViewMode,
 } from '../core/models';
 import holidayThemesJson from '../data/holiday_themes.json';
-import quotesPunJson from '../data/quotes_pun.json';
 import quotesWarmJson from '../data/quotes_warm.json';
 import type { DuoWorkspaceState } from '../services/duoService';
 import { HandDrawnHeartSvg, MoodIcon, StatusIcon } from './CustomIcons';
 import { InstallBanner } from './InstallBanner';
 
 const THEME_CATALOG = holidayThemesJson as ThemeRuleEntry[];
-const ALL_QUOTES: QuoteEntry[] = [
-  ...(quotesWarmJson as QuoteEntry[]),
-  ...(quotesPunJson as QuoteEntry[]),
-];
+const ALL_QUOTES: QuoteEntry[] = quotesWarmJson as QuoteEntry[];
 
 interface CalendarHomeViewProps {
   workspace: DuoWorkspaceState;

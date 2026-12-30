@@ -188,10 +188,35 @@ export function resolveTheme(input: ResolveThemeInput): ThemeTokens {
   return DEFAULT_PAPER_THEME;
 }
 
+function hashString32(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function isoToEpochDay(dateIso: string): number {
+  const [y, m, d] = dateIso.split('-').map(Number);
+  if (!y || !m || !d) return 0;
+  return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+}
+
 /**
- * Deterministic daily quote picker (no user style filter, no manual shuffle).
- * Uses dateIso (+ optional scopeSeed such as roomId) so both partners and the
- * nightly pre-generation cron pick the exact same quote for a given day.
+ * Deterministic anti-repeat daily quote picker.
+ * Uses a seeded Fisher-Yates cycle permutation so every quote in the pool is visited
+ * once before any quote can repeat (eliminates Birthday-Paradox short-term collisions).
  */
 export function selectDailyQuote(options: {
   dateIso: string;
@@ -204,22 +229,29 @@ export function selectDailyQuote(options: {
   if (holidayTag) {
     const seasonalMatches = quotes.filter((q) => q.holiday_tag === holidayTag);
     if (seasonalMatches.length > 0) {
-      const seedStr = `${dateIso}:${scopeSeed}:${holidayTag}`;
-      let h = 0;
-      for (let i = 0; i < seedStr.length; i += 1) {
-        h = (h * 31 + seedStr.charCodeAt(i)) >>> 0;
+      // Rotate through seasonal quotes year-by-year so consecutive years pick different lines
+      const yearNum = Number(dateIso.slice(0, 4)) || 2026;
+      const order = seasonalMatches.map((_, idx) => idx);
+      const rng = mulberry32(hashString32(`seasonal:${scopeSeed}:${holidayTag}`));
+      for (let i = order.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(rng() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
       }
-      return seasonalMatches[h % seasonalMatches.length];
+      return seasonalMatches[order[Math.abs(yearNum) % order.length]];
     }
   }
 
   const generalPool = quotes.filter((q) => q.category !== 'seasonal');
   const pool = generalPool.length > 0 ? generalPool : quotes;
 
-  const seedStr = scopeSeed ? `${dateIso}:${scopeSeed}` : dateIso;
-  let hash = 0;
-  for (let i = 0; i < seedStr.length; i += 1) {
-    hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
+  const epochDay = Math.max(0, isoToEpochDay(dateIso));
+  const posInCycle = epochDay % pool.length;
+
+  const order = pool.map((_, idx) => idx);
+  const rng = mulberry32(hashString32(`ring:${scopeSeed}`));
+  for (let i = order.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
   }
-  return pool[hash % pool.length];
+  return pool[order[posInCycle]];
 }

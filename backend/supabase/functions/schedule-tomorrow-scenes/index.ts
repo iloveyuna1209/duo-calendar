@@ -65,32 +65,85 @@ function sameMonthDayIso(dateIso: string, targetIso?: string | null): boolean {
 }
 
 function deterministicHash(seed: string): number {
-  let h = 0;
+  let h = 2166136261 >>> 0;
   for (let i = 0; i < seed.length; i += 1) {
-    h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
   }
   return h;
 }
 
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function isoToEpochDay(dateIso: string): number {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  if (!y || !m || !d) return 0;
+  return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+}
+
+/**
+ * Anti-repeat quote picker:
+ * 1. Filters out quotes already shown to this user in recent history (last 90 days for general,
+ *    or previous years for seasonal).
+ * 2. Uses a deterministic seeded Fisher-Yates cycle permutation so the entire bank is traversed
+ *    before repeating.
+ */
 function pickQuote(
   quotes: Array<{ id?: string; category: string; text: string; holiday_tag: string | null }>,
   dateIso: string,
   holidayTag: string | null,
   userId: string,
+  recentQuoteTexts: Set<string>,
 ): { id: string | null; text: string } {
   if (holidayTag) {
-    const seasonal = quotes.filter((q) => q.holiday_tag === holidayTag);
-    if (seasonal.length > 0) {
-      const picked =
-        seasonal[deterministicHash(`${dateIso}:${userId}:${holidayTag}`) % seasonal.length];
+    const seasonalAll = quotes.filter((q) => q.holiday_tag === holidayTag);
+    if (seasonalAll.length > 0) {
+      const fresh = seasonalAll.filter((q) => !recentQuoteTexts.has(q.text));
+      const candidates = fresh.length > 0 ? fresh : seasonalAll;
+      const yearNum = Number(dateIso.slice(0, 4)) || 2026;
+      const order = candidates.map((_, idx) => idx);
+      const rng = mulberry32(deterministicHash(`seasonal:${userId}:${holidayTag}`));
+      for (let i = order.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(rng() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      const picked = candidates[order[Math.abs(yearNum) % order.length]];
       return { id: picked.id ?? null, text: picked.text };
     }
   }
-  const pool = quotes.filter((q) => q.category !== "seasonal");
-  if (pool.length > 0) {
-    const picked = pool[deterministicHash(`${dateIso}:${userId}`) % pool.length];
-    return { id: picked.id ?? null, text: picked.text };
+
+  const generalAll = quotes.filter((q) => q.category !== "seasonal");
+  if (generalAll.length > 0) {
+    // Stable seeded ring permutation per user guarantees max spacing (pool.length days)
+    // even across cycle boundaries; recentQuoteTexts guard covers pool edits.
+    const epochDay = Math.max(0, isoToEpochDay(dateIso));
+    const posInCycle = epochDay % generalAll.length;
+    const order = generalAll.map((_, idx) => idx);
+    const rng = mulberry32(deterministicHash(`ring:${userId}`));
+    for (let i = order.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rng() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+
+    // Walk forward from posInCycle until finding a quote not in recentQuoteTexts
+    for (let step = 0; step < order.length; step += 1) {
+      const candidate = generalAll[order[(posInCycle + step) % order.length]];
+      if (!recentQuoteTexts.has(candidate.text)) {
+        return { id: candidate.id ?? null, text: candidate.text };
+      }
+    }
+    const fallbackPicked = generalAll[order[posInCycle]];
+    return { id: fallbackPicked.id ?? null, text: fallbackPicked.text };
   }
+
   const fallback =
     FALLBACK_QUOTES[deterministicHash(`${dateIso}:${userId}`) % FALLBACK_QUOTES.length];
   return { id: null, text: fallback };
@@ -371,7 +424,8 @@ Deno.serve(async (req) => {
   const { data: quotesData } = await supabase
     .from("quotes")
     .select("id, category, text, holiday_tag")
-    .eq("is_active", true);
+    .eq("is_active", true)
+    .order("text", { ascending: true });
   const quotesPool = quotesData ?? [];
 
   const summary = {
@@ -427,7 +481,28 @@ Deno.serve(async (req) => {
       birthday: profile.birthday,
     });
 
-    const pickedQuote = pickQuote(quotesPool, entryDate, holidayTag, profile.id);
+    // Fetch this user's recently used quotes (last 180 entries) to prevent short-term repeats
+    const { data: recentIllus } = await supabase
+      .from("daily_illustrations")
+      .select("quote_text_snapshot")
+      .eq("owner_id", profile.id)
+      .neq("entry_date", entryDate)
+      .order("entry_date", { ascending: false })
+      .limit(180);
+
+    const recentQuoteTexts = new Set<string>(
+      (recentIllus ?? [])
+        .map((r) => r.quote_text_snapshot)
+        .filter((t): t is string => Boolean(t)),
+    );
+
+    const pickedQuote = pickQuote(
+      quotesPool,
+      entryDate,
+      holidayTag,
+      profile.id,
+      recentQuoteTexts,
+    );
     const sheetPath = profile.character_sheet_url ?? profile.raw_cutout_url;
 
     const soloRes = await generateAndStoreSoloTransparentScene({

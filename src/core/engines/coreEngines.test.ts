@@ -142,6 +142,20 @@ describe('ContrastHelper & HolidayRuleEngine', () => {
     });
     expect(pickA.text).toBe(pickB.text);
     expect(['暖心句', '諧音句']).toContain(pickA.text);
+
+    // Anti-repeat cycle check: 10 distinct quotes across 10 consecutive days produce 0 repeats
+    const tenQuotes: QuoteEntry[] = Array.from({ length: 10 }, (_, idx) => ({
+      category: 'motivation_warm',
+      text: `語錄-${idx + 1}`,
+      holiday_tag: null,
+      weight: 10,
+    }));
+    const seen = new Set<string>();
+    for (let day = 1; day <= 10; day += 1) {
+      const iso = `2026-05-${String(day).padStart(2, '0')}`;
+      seen.add(selectDailyQuote({ dateIso: iso, quotes: tenQuotes, scopeSeed: 'user-1' }).text);
+    }
+    expect(seen.size).toBe(10);
   });
 });
 

@@ -42,7 +42,6 @@ import {
   type ThemeRuleEntry,
 } from '../core/models';
 import holidayThemesJson from '../data/holiday_themes.json';
-import quotesPunJson from '../data/quotes_pun.json';
 import quotesWarmJson from '../data/quotes_warm.json';
 import {
   fetchMonthMemoirRecords,
@@ -52,10 +51,7 @@ import { MoodIcon } from './CustomIcons';
 import { MEMOIR_COVER_ICONS, MemoirCoverCrestSvg } from './MemoirCoverIcons';
 
 const THEME_CATALOG = holidayThemesJson as ThemeRuleEntry[];
-const ALL_QUOTES: QuoteEntry[] = [
-  ...(quotesWarmJson as QuoteEntry[]),
-  ...(quotesPunJson as QuoteEntry[]),
-];
+const ALL_QUOTES: QuoteEntry[] = quotesWarmJson as QuoteEntry[];
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'] as const;
 const TURN_DURATION_MS = 2000;
 
