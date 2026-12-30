@@ -62,6 +62,7 @@ export function App() {
 
   const [workspace, setWorkspace] = useState<DuoWorkspaceState | null>(null);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [activePage, setActivePage] = useState<PageKey>('home');
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -125,11 +126,14 @@ export function App() {
   const refreshCloudWorkspace = useCallback(
     async (userId: string) => {
       setLoadingWorkspace(true);
+      setWorkspaceError(null);
       try {
         const data = await fetchSupabaseWorkspace(userId);
         setWorkspace(data);
       } catch (e) {
-        showToast(`載入雲端資料失敗：${String(e)}`);
+        const msg = `載入雲端資料失敗：${String(e)}`;
+        setWorkspaceError(msg);
+        showToast(msg);
       } finally {
         setLoadingWorkspace(false);
       }
@@ -216,7 +220,40 @@ export function App() {
     return <LoginView onContinueDemo={() => setDemoMode(true)} />;
   }
 
-  if (!workspace || (loadingWorkspace && !workspace)) {
+  if (!workspace) {
+    if (workspaceError && !loadingWorkspace) {
+      return (
+        <div className="login-shell" style={{ alignItems: 'center', textAlign: 'center' }}>
+          <div className="error-box" style={{ width: '100%' }}>
+            {workspaceError}
+          </div>
+          <div className="btn-row" style={{ width: '100%' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                if (session?.user?.id) refreshCloudWorkspace(session.user.id);
+              }}
+            >
+              重新同步
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={async () => {
+                if (supabase && session) await supabase.auth.signOut();
+                setDemoMode(false);
+                setWorkspace(null);
+                setWorkspaceError(null);
+              }}
+            >
+              登出帳號
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="login-shell" style={{ alignItems: 'center' }}>
         <Loader2 size={28} className="spin" />
