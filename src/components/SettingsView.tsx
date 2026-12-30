@@ -7,8 +7,11 @@ import {
   Clock,
   Copy,
   Flame,
+  Heart,
+  Laugh,
   Link2Off,
   Loader2,
+  MessageSquareQuote,
   PaintBucket,
   Plus,
   RotateCcw,
@@ -22,7 +25,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { computeLinkedDays, nextMilestone } from '../core/engines/linkedDaysCalculator';
-import { parseIsoDateLocal, PRESET_APP_BG_COLORS } from '../core/models';
+import { parseIsoDateLocal, PRESET_APP_BG_COLORS, type QuoteStyle } from '../core/models';
 import { processIllustrationCutoutBlob } from '../core/renderer/floodFillCutout';
 import type { DuoWorkspaceState } from '../services/duoService';
 import {
@@ -46,6 +49,7 @@ interface SettingsViewProps {
     app_bg_hex?: string | null;
     daily_reminder_enabled?: boolean;
     daily_reminder_time?: string;
+    quote_style?: QuoteStyle;
     show_lunar?: boolean;
   }) => Promise<void>;
   onAddAnniversary: (title: string, date: string) => Promise<void>;
@@ -312,6 +316,18 @@ export function SettingsView({
     onNotify(`每日提醒時間已更新為 ${nextTime}`);
   };
 
+  const activeQuoteStyle: QuoteStyle = profile.quote_style === 'pun' ? 'pun' : 'motivation_warm';
+
+  const handleSelectQuoteStyle = async (style: QuoteStyle) => {
+    if (style === activeQuoteStyle) return;
+    await onUpdateProfile({ quote_style: style });
+    onNotify(
+      style === 'pun'
+        ? '已切換為「幹話語錄」（隔日起每日語錄與 AI 插畫自動套用）'
+        : '已切換為「暖心語錄」（隔日起每日語錄與 AI 插畫自動套用）',
+    );
+  };
+
   const handleSavePersonal = async () => {
     setSavingSettings(true);
     try {
@@ -463,6 +479,53 @@ export function SettingsView({
             />
           </div>
         )}
+      </section>
+
+      {/* Daily Quote Style Selector (Warm vs Pun, both keeping seasonal & anti-repeat) */}
+      <section className="section-card">
+        <div className="section-header">
+          <h2 className="section-title">
+            <MessageSquareQuote size={16} />
+            每日語錄風格
+          </h2>
+          <span className="section-hint">
+            目前：{activeQuoteStyle === 'pun' ? '幹話語錄' : '暖心語錄'}
+          </span>
+        </div>
+
+        <div className="quote-style-grid" role="radiogroup" aria-label="每日語錄風格">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={activeQuoteStyle === 'motivation_warm'}
+            className={`quote-style-option ${activeQuoteStyle === 'motivation_warm' ? 'active' : ''}`}
+            onClick={() => handleSelectQuoteStyle('motivation_warm')}
+          >
+            <div className="quote-style-head">
+              <Heart size={16} />
+              <strong>暖心語錄</strong>
+            </div>
+            <span className="quote-style-desc">溫柔治癒、日常打氣（350 句）</span>
+          </button>
+
+          <button
+            type="button"
+            role="radio"
+            aria-checked={activeQuoteStyle === 'pun'}
+            className={`quote-style-option ${activeQuoteStyle === 'pun' ? 'active' : ''}`}
+            onClick={() => handleSelectQuoteStyle('pun')}
+          >
+            <div className="quote-style-head">
+              <Laugh size={16} />
+              <strong>幹話語錄</strong>
+            </div>
+            <span className="quote-style-desc">職場吐槽、幽默厭世（400 句）</span>
+          </button>
+        </div>
+
+        <p className="section-hint" style={{ marginTop: 6 }}>
+          兩種風格皆保有特殊節日、生日與專屬紀念日限定語錄（70 句）與不重複輪播機制；切換後隔日起的自動繪製插畫與語錄將依所選風格呈現。
+        </p>
       </section>
 
       {/* Application Background Color Selector */}

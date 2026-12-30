@@ -6,6 +6,7 @@ import {
 } from './contrastHelper';
 import { getWinterSolsticeDay, resolveTheme, selectDailyQuote } from './holidayRuleEngine';
 import holidayThemesJson from '../../data/holiday_themes.json';
+import quotesPunJson from '../../data/quotes_pun.json';
 import quotesWarmJson from '../../data/quotes_warm.json';
 import { activeMilestone, computeLinkedDays, nextMilestone } from './linkedDaysCalculator';
 import { formatLunarTraditional, solarToLunar, weekdayTraditional } from './lunarCalendar';
@@ -207,6 +208,60 @@ describe('ContrastHelper & HolidayRuleEngine', () => {
       cnyPicked.add(q.text);
     }
     expect(cnyPicked.size).toBe(5);
+  });
+
+  it('supports switching between warm and pun quote styles while sharing seasonal quotes and anti-repeat', () => {
+    const combined: QuoteEntry[] = [
+      ...(quotesWarmJson as QuoteEntry[]),
+      ...(quotesPunJson as QuoteEntry[]),
+    ];
+
+    // Regular day respects chosen quoteStyle
+    const warmPick = selectDailyQuote({
+      dateIso: '2026-07-10',
+      quotes: combined,
+      holidayTag: null,
+      scopeSeed: 'user-1',
+      quoteStyle: 'motivation_warm',
+    });
+    const punPick = selectDailyQuote({
+      dateIso: '2026-07-10',
+      quotes: combined,
+      holidayTag: null,
+      scopeSeed: 'user-1',
+      quoteStyle: 'pun',
+    });
+    expect(warmPick.category).toBe('motivation_warm');
+    expect(punPick.category).toBe('pun');
+
+    // Holiday day (e.g. Christmas & Winter Solstice) still delivers seasonal quotes even in pun mode
+    const punXmas = selectDailyQuote({
+      dateIso: '2026-12-25',
+      quotes: combined,
+      holidayTag: 'christmas',
+      scopeSeed: 'user-1',
+      quoteStyle: 'pun',
+    });
+    expect(punXmas.category).toBe('seasonal');
+    expect(punXmas.holiday_tag).toBe('christmas');
+
+    // Pun anti-repeat check: 365 consecutive regular days have 0 duplicates (400-quote pool)
+    const punYear = new Set<string>();
+    const start = Date.UTC(2026, 0, 1);
+    for (let i = 0; i < 365; i += 1) {
+      const d = new Date(start + i * 86_400_000);
+      const iso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      const q = selectDailyQuote({
+        dateIso: iso,
+        quotes: combined,
+        holidayTag: null,
+        scopeSeed: 'user-pun',
+        quoteStyle: 'pun',
+      });
+      expect(q.category).toBe('pun');
+      punYear.add(q.text);
+    }
+    expect(punYear.size).toBe(365);
   });
 });
 

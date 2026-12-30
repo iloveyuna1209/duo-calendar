@@ -2323,3 +2323,53 @@ button {
     transform: rotate(360deg);
   }
 }
+
+/* Quote Style Selector */
+.quote-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.quote-style-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border-subtle);
+  background: var(--paper-canvas);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+.quote-style-option:hover {
+  border-color: var(--accent);
+}
+
+.quote-style-option.active {
+  border-color: var(--accent);
+  background: #fff7f1;
+  box-shadow: 0 0 0 2px rgba(232, 141, 103, 0.16);
+}
+
+.quote-style-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--ink-primary);
+}
+
+.quote-style-option.active .quote-style-head {
+  color: #b8532a;
+}
+
+.quote-style-desc {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}

@@ -50,6 +50,7 @@ export const MOOD_OPTIONS: ReadonlyArray<{ code: MoodCode; label: string }> = [
 export type ViewMode = 'dual' | 'me' | 'partner';
 export type VisibilityMode = 'pair' | 'private';
 export type IllustrationVariant = 'dual' | 'solo';
+export type QuoteStyle = 'motivation_warm' | 'pun';
 
 export type MemoirCoverThemeId =
   | 'terracotta'
@@ -234,6 +235,7 @@ export interface UserProfile {
   memoir_cover_design?: MemoirCoverDesign | null;
   daily_reminder_enabled?: boolean;
   daily_reminder_time?: string | null;
+  quote_style?: QuoteStyle;
   onboarding_completed: boolean;
   latest_quote_text: string | null;
   show_lunar: boolean;

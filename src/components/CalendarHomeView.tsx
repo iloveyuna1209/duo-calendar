@@ -40,13 +40,17 @@ import {
   type ViewMode,
 } from '../core/models';
 import holidayThemesJson from '../data/holiday_themes.json';
+import quotesPunJson from '../data/quotes_pun.json';
 import quotesWarmJson from '../data/quotes_warm.json';
 import type { DuoWorkspaceState } from '../services/duoService';
 import { HandDrawnHeartSvg, MoodIcon, StatusIcon } from './CustomIcons';
 import { InstallBanner } from './InstallBanner';
 
 const THEME_CATALOG = holidayThemesJson as ThemeRuleEntry[];
-const ALL_QUOTES: QuoteEntry[] = quotesWarmJson as QuoteEntry[];
+const ALL_QUOTES: QuoteEntry[] = [
+  ...(quotesWarmJson as QuoteEntry[]),
+  ...(quotesPunJson as QuoteEntry[]),
+];
 
 interface CalendarHomeViewProps {
   workspace: DuoWorkspaceState;
@@ -164,8 +168,15 @@ export function CalendarHomeView({
       quotes: ALL_QUOTES,
       holidayTag: myTheme.holidayTag,
       scopeSeed: profile.id,
+      quoteStyle: profile.quote_style ?? 'motivation_warm',
     }).text;
-  }, [myIllustration?.quote_text_snapshot, todayIso, myTheme.holidayTag, profile.id]);
+  }, [
+    myIllustration?.quote_text_snapshot,
+    todayIso,
+    myTheme.holidayTag,
+    profile.id,
+    profile.quote_style,
+  ]);
 
   // Independent deterministic daily quote for PARTNER
   const partnerQuote = useMemo(() => {
@@ -176,6 +187,7 @@ export function CalendarHomeView({
       quotes: ALL_QUOTES,
       holidayTag: partnerTheme.holidayTag,
       scopeSeed: partner.id,
+      quoteStyle: partner.quote_style ?? 'motivation_warm',
     }).text;
   }, [partner, partnerTheme, partnerIllustration?.quote_text_snapshot, todayIso]);
 

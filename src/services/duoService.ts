@@ -7,6 +7,7 @@ import type {
   InteractionItem,
   MemoirCoverDesign,
   MoodCode,
+  QuoteStyle,
   RoomInfo,
   UserProfile,
   UserStatusCode,
@@ -59,6 +60,7 @@ export function createDemoPartnerBundle(todayIso = formatLocalIsoDate()): {
       custom_bg_hex: '#FFF5E8',
       app_bg_hex: '#F6F3EC',
       memoir_cover_title: null,
+      quote_style: 'motivation_warm',
       onboarding_completed: true,
       latest_quote_text: null,
       show_lunar: true,
@@ -312,6 +314,7 @@ export function createDefaultDemoState(): DuoWorkspaceState {
       memoir_cover_design: { ...DEFAULT_MEMOIR_COVER_DESIGN },
       daily_reminder_enabled: true,
       daily_reminder_time: '08:30',
+      quote_style: 'motivation_warm',
       onboarding_completed: false,
       latest_quote_text: null,
       show_lunar: true,
@@ -770,6 +773,7 @@ export async function updateProfileFields(
     memoir_cover_design: MemoirCoverDesign | null;
     daily_reminder_enabled: boolean;
     daily_reminder_time: string;
+    quote_style: QuoteStyle;
     onboarding_completed: boolean;
     character_prompt_desc: string | null;
     latest_quote_text: string | null;

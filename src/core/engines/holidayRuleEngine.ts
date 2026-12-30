@@ -4,6 +4,7 @@ import {
   type AnniversaryItem,
   type CalendarRule,
   type QuoteEntry,
+  type QuoteStyle,
   type ThemeRuleEntry,
   type ThemeTokens,
 } from '../models';
@@ -248,8 +249,15 @@ export function selectDailyQuote(options: {
   quotes: readonly QuoteEntry[];
   holidayTag?: string | null;
   scopeSeed?: string;
+  quoteStyle?: QuoteStyle;
 }): QuoteEntry {
-  const { dateIso, quotes, holidayTag, scopeSeed = '' } = options;
+  const {
+    dateIso,
+    quotes,
+    holidayTag,
+    scopeSeed = '',
+    quoteStyle = 'motivation_warm',
+  } = options;
 
   if (holidayTag) {
     const seasonalMatches = quotes.filter((q) => q.holiday_tag === holidayTag);
@@ -272,14 +280,17 @@ export function selectDailyQuote(options: {
     }
   }
 
+  const preferredCategory: QuoteStyle = quoteStyle === 'pun' ? 'pun' : 'motivation_warm';
+  const styledPool = quotes.filter((q) => q.category === preferredCategory);
   const generalPool = quotes.filter((q) => q.category !== 'seasonal');
-  const pool = generalPool.length > 0 ? generalPool : quotes;
+  const pool =
+    styledPool.length > 0 ? styledPool : generalPool.length > 0 ? generalPool : quotes;
 
   const epochDay = Math.max(0, isoToEpochDay(dateIso));
   const posInCycle = epochDay % pool.length;
 
   const order = pool.map((_, idx) => idx);
-  const rng = mulberry32(hashString32(`ring:${scopeSeed}`));
+  const rng = mulberry32(hashString32(`ring:${scopeSeed}:${preferredCategory}`));
   for (let i = order.length - 1; i > 0; i -= 1) {
     const j = Math.floor(rng() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];

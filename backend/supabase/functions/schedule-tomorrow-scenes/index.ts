@@ -102,6 +102,7 @@ function pickQuote(
   holidayTag: string | null,
   userId: string,
   recentQuoteTexts: Set<string>,
+  quoteStyle?: string | null,
 ): { id: string | null; text: string } {
   if (holidayTag) {
     const seasonalAll = quotes.filter((q) => q.holiday_tag === holidayTag);
@@ -125,14 +126,17 @@ function pickQuote(
     }
   }
 
-  const generalAll = quotes.filter((q) => q.category !== "seasonal");
+  const preferredCategory = quoteStyle === "pun" ? "pun" : "motivation_warm";
+  const styledAll = quotes.filter((q) => q.category === preferredCategory);
+  const generalAll =
+    styledAll.length > 0 ? styledAll : quotes.filter((q) => q.category !== "seasonal");
   if (generalAll.length > 0) {
-    // Stable seeded ring permutation per user guarantees max spacing (pool.length days)
+    // Stable seeded ring permutation per user & quote style guarantees max spacing (pool.length days)
     // even across cycle boundaries; recentQuoteTexts guard covers pool edits.
     const epochDay = Math.max(0, isoToEpochDay(dateIso));
     const posInCycle = epochDay % generalAll.length;
     const order = generalAll.map((_, idx) => idx);
-    const rng = mulberry32(deterministicHash(`ring:${userId}`));
+    const rng = mulberry32(deterministicHash(`ring:${userId}:${preferredCategory}`));
     for (let i = order.length - 1; i > 0; i -= 1) {
       const j = Math.floor(rng() * (i + 1));
       [order[i], order[j]] = [order[j], order[i]];
@@ -179,13 +183,20 @@ async function buildSoloSceneScript(
   quoteText: string,
   holidayTag: string | null,
   characterPromptDesc: string | null,
+  quoteStyle?: string | null,
 ): Promise<string> {
+  const toneHint =
+    !holidayTag && quoteStyle === "pun"
+      ? "Playful, deadpan, relatable humorous vibe matching the witty office/life quote (still cute and charming)."
+      : "Warm, gentle, cozy encouraging vibe.";
+
   const directorPrompt = `
 You are an illustration art director for a cozy minimalist hand-drawn desk calendar.
 Convert the following Traditional Chinese quote into ONE short, concrete, adorable visual scene description in English (max 65 words).
 
 Inputs:
 - Quote: "${quoteText}"
+- Tone: ${toneHint}
 - Holiday tag: ${holidayTag ?? "none"}
 - Cast: ONE cute solo mascot character (strictly following the provided character reference image${characterPromptDesc ? `; character traits: ${characterPromptDesc}` : ""})
 
@@ -230,6 +241,7 @@ async function generateAndStoreSoloTransparentScene(params: {
   quoteId: string | null;
   quoteText: string;
   holidayTag: string | null;
+  quoteStyle?: string | null;
   sheetPath: string | null;
   characterPromptDesc: string | null;
   forceOverwrite?: boolean;
@@ -242,6 +254,7 @@ async function generateAndStoreSoloTransparentScene(params: {
     quoteId,
     quoteText,
     holidayTag,
+    quoteStyle,
     sheetPath,
     characterPromptDesc,
     forceOverwrite = false,
@@ -279,6 +292,7 @@ async function generateAndStoreSoloTransparentScene(params: {
     quoteText,
     holidayTag,
     characterPromptDesc,
+    quoteStyle,
   );
 
   const finalImagePrompt = `
@@ -444,7 +458,7 @@ Deno.serve(async (req) => {
   // Fetch either the single requested user (on character creation) or all users (nightly cron)
   let profilesQuery = supabase
     .from("profiles")
-    .select("id, birthday, character_sheet_url, raw_cutout_url, character_prompt_desc");
+    .select("id, birthday, quote_style, character_sheet_url, raw_cutout_url, character_prompt_desc");
   if (targetUserId) {
     profilesQuery = profilesQuery.eq("id", targetUserId);
   }
@@ -523,6 +537,7 @@ Deno.serve(async (req) => {
       holidayTag,
       profile.id,
       recentQuoteTexts,
+      profile.quote_style,
     );
     const sheetPath = profile.character_sheet_url ?? profile.raw_cutout_url;
 
@@ -534,6 +549,7 @@ Deno.serve(async (req) => {
       quoteId: pickedQuote.id,
       quoteText: pickedQuote.text,
       holidayTag,
+      quoteStyle: profile.quote_style,
       sheetPath,
       characterPromptDesc: profile.character_prompt_desc ?? null,
       forceOverwrite,

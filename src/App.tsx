@@ -8,6 +8,7 @@ import {
   MOOD_OPTIONS,
   type MemoirCoverDesign,
   type MoodCode,
+  type QuoteStyle,
   type UserStatusCode,
   type ViewMode,
 } from './core/models';
@@ -755,12 +756,17 @@ export function App() {
     memoir_cover_design?: MemoirCoverDesign | null;
     daily_reminder_enabled?: boolean;
     daily_reminder_time?: string;
+    quote_style?: QuoteStyle;
     show_lunar?: boolean;
   }) => {
     if (isDemo) {
       mutateDemo((prev) => ({
         ...prev,
         profile: { ...prev.profile, ...fields },
+        myIllustration:
+          fields.quote_style && prev.myIllustration
+            ? { ...prev.myIllustration, quote_text_snapshot: '' }
+            : prev.myIllustration,
       }));
       return;
     }
