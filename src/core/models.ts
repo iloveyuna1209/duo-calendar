@@ -51,6 +51,118 @@ export type ViewMode = 'dual' | 'me' | 'partner';
 export type VisibilityMode = 'pair' | 'private';
 export type IllustrationVariant = 'dual' | 'solo';
 
+export type MemoirCoverThemeId =
+  | 'terracotta'
+  | 'forest'
+  | 'navy'
+  | 'oatmeal'
+  | 'blush'
+  | 'charcoal';
+
+export type MemoirCoverFrameId = 'stitched' | 'double' | 'corners' | 'minimal';
+
+export type MemoirCoverIconId =
+  | 'calendar_heart'
+  | 'sparkle_moon'
+  | 'botanical_leaf'
+  | 'coffee_cup'
+  | 'paw_print'
+  | 'book_ribbon'
+  | 'sun_flower'
+  | 'star_constellation';
+
+export interface MemoirCoverDesign {
+  themeId: MemoirCoverThemeId;
+  customColorHex?: string | null;
+  frameStyle: MemoirCoverFrameId;
+  iconType: 'svg' | 'photo';
+  iconId: MemoirCoverIconId;
+  photoPath?: string | null;
+  subtitle?: string | null;
+}
+
+export const DEFAULT_MEMOIR_COVER_DESIGN: MemoirCoverDesign = {
+  themeId: 'terracotta',
+  customColorHex: null,
+  frameStyle: 'stitched',
+  iconType: 'svg',
+  iconId: 'calendar_heart',
+  photoPath: null,
+  subtitle: null,
+};
+
+export const MEMOIR_COVER_THEMES: ReadonlyArray<{
+  id: MemoirCoverThemeId;
+  label: string;
+  baseHex: string;
+  spineHex: string;
+  gradientCss: string;
+  inkHex: string;
+  accentHex: string;
+  isLight: boolean;
+}> = [
+  {
+    id: 'terracotta',
+    label: '陶土磚紅',
+    baseHex: '#6D4435',
+    spineHex: '#4B2F23',
+    gradientCss: 'linear-gradient(145deg, #865745 0%, #6d4435 55%, #5b372a 100%)',
+    inkHex: '#F8EBDA',
+    accentHex: '#F5D8B2',
+    isLight: false,
+  },
+  {
+    id: 'forest',
+    label: '森林松綠',
+    baseHex: '#355143',
+    spineHex: '#23382D',
+    gradientCss: 'linear-gradient(145deg, #456957 0%, #355143 55%, #273D32 100%)',
+    inkHex: '#F2F5EE',
+    accentHex: '#E5D5B0',
+    isLight: false,
+  },
+  {
+    id: 'navy',
+    label: '午夜星藍',
+    baseHex: '#2C3956',
+    spineHex: '#1B2438',
+    gradientCss: 'linear-gradient(145deg, #3B4C70 0%, #2C3956 55%, #202A40 100%)',
+    inkHex: '#F3F5FA',
+    accentHex: '#F2D28B',
+    isLight: false,
+  },
+  {
+    id: 'oatmeal',
+    label: '燕麥亞麻',
+    baseHex: '#E7DEC8',
+    spineHex: '#C7B79A',
+    gradientCss: 'linear-gradient(145deg, #EFE7D5 0%, #E5DBC4 55%, #D9CCB1 100%)',
+    inkHex: '#3B2F24',
+    accentHex: '#8C583A',
+    isLight: true,
+  },
+  {
+    id: 'blush',
+    label: '乾燥玫瑰',
+    baseHex: '#A66876',
+    spineHex: '#7D4A56',
+    gradientCss: 'linear-gradient(145deg, #B97B89 0%, #A66876 55%, #8D5360 100%)',
+    inkHex: '#FDF4F6',
+    accentHex: '#F9DFC8',
+    isLight: false,
+  },
+  {
+    id: 'charcoal',
+    label: '炭黑燙金',
+    baseHex: '#2A2927',
+    spineHex: '#171615',
+    gradientCss: 'linear-gradient(145deg, #3A3835 0%, #2A2927 55%, #1E1D1B 100%)',
+    inkHex: '#F4EDE1',
+    accentHex: '#DFBE7E',
+    isLight: false,
+  },
+];
+
 export interface ThemeTokens {
   id: string;
   name: string;
@@ -114,6 +226,7 @@ export interface UserProfile {
   custom_bg_hex: string | null;
   app_bg_hex: string | null;
   memoir_cover_title: string | null;
+  memoir_cover_design?: MemoirCoverDesign | null;
   onboarding_completed: boolean;
   latest_quote_text: string | null;
   show_lunar: boolean;

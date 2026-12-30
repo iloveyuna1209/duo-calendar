@@ -6,6 +6,7 @@ import {
   formatLocalIsoDate,
   getStatusMeta,
   MOOD_OPTIONS,
+  type MemoirCoverDesign,
   type MoodCode,
   type UserStatusCode,
   type ViewMode,
@@ -31,6 +32,7 @@ import {
   updateProfileFields,
   uploadAndGenerateCharacterSheet,
   uploadDoodleAndSend,
+  uploadMemoirCoverPhoto,
   upsertDailyEntry,
   type DuoWorkspaceState,
 } from './services/duoService';
@@ -750,6 +752,7 @@ export function App() {
     birthday?: string | null;
     app_bg_hex?: string | null;
     memoir_cover_title?: string | null;
+    memoir_cover_design?: MemoirCoverDesign | null;
     show_lunar?: boolean;
   }) => {
     if (isDemo) {
@@ -856,6 +859,65 @@ export function App() {
     }
   };
 
+  const handleSaveMemoirCover = async (params: {
+    title: string;
+    design: MemoirCoverDesign;
+    photoBlob: Blob | null;
+  }) => {
+    if (isDemo) {
+      const persistedPhoto = params.photoBlob
+        ? await blobToDataUrl(params.photoBlob)
+        : workspace.memoirCoverPhotoSignedUrl;
+      mutateDemo((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          memoir_cover_title: params.title,
+          memoir_cover_design: params.design,
+        },
+        memoirCoverPhotoSignedUrl: persistedPhoto,
+      }));
+      showToast('已儲存回憶錄封面設計！');
+      return;
+    }
+
+    try {
+      let nextDesign: MemoirCoverDesign = { ...params.design };
+      let nextSignedUrl = workspace.memoirCoverPhotoSignedUrl;
+
+      if (params.photoBlob) {
+        const uploaded = await uploadMemoirCoverPhoto({
+          userId: workspace.profile.id,
+          blob: params.photoBlob,
+        });
+        nextDesign = { ...nextDesign, photoPath: uploaded.path, iconType: 'photo' };
+        nextSignedUrl = uploaded.signedUrl;
+      }
+
+      await updateProfileFields(workspace.profile.id, {
+        memoir_cover_title: params.title,
+        memoir_cover_design: nextDesign,
+      });
+
+      setWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              profile: {
+                ...prev.profile,
+                memoir_cover_title: params.title,
+                memoir_cover_design: nextDesign,
+              },
+              memoirCoverPhotoSignedUrl: nextSignedUrl,
+            }
+          : prev,
+      );
+      showToast('已儲存回憶錄封面設計！');
+    } catch (e) {
+      showToast(`封面儲存失敗：${String(e)}`);
+    }
+  };
+
   const handleSendTestPush = async () => {
     try {
       await invokeRecordAction({ action: 'test_push' });
@@ -912,10 +974,7 @@ export function App() {
             setActivePage('home');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          onUpdateCoverTitle={async (title) => {
-            await handleUpdateProfile({ memoir_cover_title: title });
-            showToast(`已更新回憶錄封面名稱：${title}`);
-          }}
+          onSaveCoverDesign={handleSaveMemoirCover}
         />
       )}
 

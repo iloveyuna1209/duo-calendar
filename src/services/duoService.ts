@@ -5,13 +5,14 @@ import type {
   DailyTask,
   DayMemoirRecord,
   InteractionItem,
+  MemoirCoverDesign,
   MoodCode,
   RoomInfo,
   UserProfile,
   UserStatusCode,
   ViewMode,
 } from '../core/models';
-import { formatLocalIsoDate } from '../core/models';
+import { DEFAULT_MEMOIR_COVER_DESIGN, formatLocalIsoDate } from '../core/models';
 import { supabase } from './supabaseClient';
 
 export interface DuoWorkspaceState {
@@ -29,6 +30,7 @@ export interface DuoWorkspaceState {
   partnerEntry: DailyEntry | null;
   characterSheetSignedUrl: string | null;
   partnerCharacterSheetSignedUrl: string | null;
+  memoirCoverPhotoSignedUrl: string | null;
   demoHistory?: Record<string, DayMemoirRecord>;
 }
 
@@ -307,6 +309,7 @@ export function createDefaultDemoState(): DuoWorkspaceState {
       custom_bg_hex: '#FDFCF9',
       app_bg_hex: '#F6F3EC',
       memoir_cover_title: '小熊與兔兔的日常小誌',
+      memoir_cover_design: { ...DEFAULT_MEMOIR_COVER_DESIGN },
       onboarding_completed: false,
       latest_quote_text: null,
       show_lunar: true,
@@ -391,6 +394,7 @@ export function createDefaultDemoState(): DuoWorkspaceState {
     partnerEntry: partnerBundle.partnerEntry,
     characterSheetSignedUrl: null,
     partnerCharacterSheetSignedUrl: null,
+    memoirCoverPhotoSignedUrl: null,
     demoHistory: buildDemoHistory(now),
   };
 }
@@ -416,6 +420,9 @@ export function loadDemoState(): DuoWorkspaceState {
       characterSheetSignedUrl: parsed.characterSheetSignedUrl?.startsWith('blob:')
         ? null
         : (parsed.characterSheetSignedUrl ?? null),
+      memoirCoverPhotoSignedUrl: parsed.memoirCoverPhotoSignedUrl?.startsWith('blob:')
+        ? null
+        : (parsed.memoirCoverPhotoSignedUrl ?? null),
     };
   } catch {
     return createDefaultDemoState();
@@ -626,11 +633,14 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
     ? allEntries.find((e) => e.user_id === partner.id) ?? null
     : null;
 
-  // 9. Signed URLs for character sheets
-  const [characterSheetSignedUrl, partnerCharacterSheetSignedUrl] = await Promise.all([
-    createSignedUrlSafe('avatars', profile.character_sheet_url ?? profile.raw_cutout_url),
-    createSignedUrlSafe('avatars', partner?.character_sheet_url ?? partner?.raw_cutout_url),
-  ]);
+  // 9. Signed URLs for character sheets & custom memoir cover photo
+  const coverPhotoPath = profile.memoir_cover_design?.photoPath ?? null;
+  const [characterSheetSignedUrl, partnerCharacterSheetSignedUrl, memoirCoverPhotoSignedUrl] =
+    await Promise.all([
+      createSignedUrlSafe('avatars', profile.character_sheet_url ?? profile.raw_cutout_url),
+      createSignedUrlSafe('avatars', partner?.character_sheet_url ?? partner?.raw_cutout_url),
+      createSignedUrlSafe('avatars', coverPhotoPath),
+    ]);
 
   return {
     profile,
@@ -647,6 +657,7 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
     partnerEntry,
     characterSheetSignedUrl,
     partnerCharacterSheetSignedUrl,
+    memoirCoverPhotoSignedUrl,
   };
 }
 
@@ -752,6 +763,7 @@ export async function updateProfileFields(
     custom_bg_hex: string | null;
     app_bg_hex: string | null;
     memoir_cover_title: string | null;
+    memoir_cover_design: MemoirCoverDesign | null;
     onboarding_completed: boolean;
     character_prompt_desc: string | null;
     latest_quote_text: string | null;
@@ -873,6 +885,20 @@ export async function uploadDoodleAndSend(params: {
       content: params.cheerText.trim(),
     });
   }
+}
+
+export async function uploadMemoirCoverPhoto(params: {
+  userId: string;
+  blob: Blob;
+}): Promise<{ path: string; signedUrl: string | null }> {
+  if (!supabase) throw new Error('Supabase 未設定');
+  const path = `${params.userId}/memoir_cover_${Date.now()}.png`;
+  const { error: upErr } = await supabase.storage
+    .from('avatars')
+    .upload(path, params.blob, { contentType: 'image/png', upsert: true });
+  if (upErr) throw new Error(upErr.message);
+  const signedUrl = await createSignedUrlSafe('avatars', path);
+  return { path, signedUrl };
 }
 
 export async function uploadAndGenerateCharacterSheet(params: {

@@ -1490,8 +1490,6 @@ button {
 
 .book-stage {
   position: relative;
-  perspective: 1800px;
-  transform-style: preserve-3d;
 }
 
 .book-page-under {
@@ -1547,18 +1545,88 @@ button {
   text-align: center;
   gap: 14px;
   color: #f8ebda;
+  position: relative;
+}
+
+.book-cover-frame.frame-cover-double {
+  border-style: double;
+  border-width: 4px;
+}
+
+.book-cover-frame.frame-cover-minimal {
+  border-color: transparent !important;
+}
+
+.book-cover-frame.frame-cover-corners {
+  border-style: solid;
+  border-width: 1px;
+  box-shadow: inset 0 0 0 5px transparent, inset 0 0 0 6px currentColor;
 }
 
 .book-cover-crest {
-  width: 68px;
-  height: 68px;
+  width: 74px;
+  height: 74px;
   border-radius: 50%;
-  border: 1px solid rgba(247, 225, 192, 0.4);
-  background: rgba(255, 245, 232, 0.08);
+  border: 1.5px solid rgba(247, 225, 192, 0.45);
+  background: rgba(255, 245, 232, 0.1);
   color: #f5d6aa;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.book-cover-crest.has-photo {
+  border-width: 2.5px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+  background: #fdf9f1;
+}
+
+.book-cover-crest-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.book-cover-subtitle {
+  margin: -2px 0 2px;
+  font-size: 12px;
+  color: #7c6252;
+  line-height: 1.35;
+}
+
+.cover-designer-card {
+  gap: 14px;
+}
+
+.crest-svg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.crest-svg-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px 4px 8px;
+  border-radius: 13px;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  transition: all 0.15s ease;
+}
+
+.crest-svg-option.active {
+  background: var(--ink-primary);
+  color: var(--paper-surface);
+  border-color: var(--ink-primary);
 }
 
 .book-cover-kicker {
@@ -1690,14 +1758,14 @@ button {
   gap: 14px;
 }
 
-/* Realistic 3D Turning Leaf Overlay (Slow 920ms Cotton-Paper Motion) */
+/* Mobile-Safe Single-Plane 3D Turning Leaf (Fixes iOS Safari Missing Text) */
 .book-turn-overlay {
   position: absolute;
   inset: 0;
   z-index: 12;
   pointer-events: none;
-  perspective: 1800px;
-  transform-style: preserve-3d;
+  perspective: 1500px;
+  -webkit-perspective: 1500px;
 }
 
 .book-cast-shadow {
@@ -1750,9 +1818,24 @@ button {
 .book-turning-leaf {
   position: absolute;
   inset: 0;
+  border-radius: 4px 16px 16px 4px;
+  background: linear-gradient(90deg, #f3ecde 0%, #fdfcf7 14%, #fbf9f2 88%, #efe6d6 100%);
+  border: 1px solid rgba(135, 114, 83, 0.24);
+  color: #2b2119;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  overflow: hidden;
   transform-origin: left center;
-  transform-style: preserve-3d;
+  -webkit-transform-origin: left center;
   will-change: transform, opacity;
+}
+
+.book-turning-leaf.leaf-cover {
+  background: linear-gradient(145deg, #865745 0%, #6d4435 55%, #5b372a 100%);
+  border-color: rgba(65, 38, 28, 0.45);
+  color: #f8ebda;
 }
 
 .book-turning-leaf.leaf-next {
@@ -1766,81 +1849,58 @@ button {
 @keyframes leafFlipForward {
   0% {
     opacity: 1;
-    transform: rotateY(0deg) skewY(0deg);
+    transform: translateZ(0) rotateY(0deg);
     box-shadow: 2px 6px 14px rgba(40, 26, 14, 0.12);
   }
   35% {
     opacity: 1;
-    transform: rotateY(-30deg) skewY(-1.2deg);
+    transform: translateZ(0) rotateY(-30deg);
     box-shadow: 18px 16px 32px rgba(40, 26, 14, 0.24);
   }
   75% {
     opacity: 1;
-    transform: rotateY(-70deg) skewY(-0.6deg);
+    transform: translateZ(0) rotateY(-70deg);
     box-shadow: 10px 12px 24px rgba(40, 26, 14, 0.18);
   }
   94% {
     opacity: 0.85;
-    transform: rotateY(-88deg) skewY(0deg);
+    transform: translateZ(0) rotateY(-85deg);
     box-shadow: 2px 4px 10px rgba(40, 26, 14, 0.08);
   }
   100% {
     opacity: 0;
-    transform: rotateY(-94deg) skewY(0deg);
+    transform: translateZ(0) rotateY(-89deg);
     box-shadow: 0 0 0 rgba(40, 26, 14, 0);
   }
 }
 
 @keyframes leafFlipBackward {
   0% {
-    opacity: 0.75;
-    transform: rotateY(-88deg) skewY(-0.5deg);
+    opacity: 0.78;
+    transform: translateZ(0) rotateY(-86deg);
     box-shadow: 6px 8px 18px rgba(40, 26, 14, 0.14);
   }
   20% {
     opacity: 1;
-    transform: rotateY(-68deg) skewY(-1.1deg);
+    transform: translateZ(0) rotateY(-66deg);
     box-shadow: 16px 14px 28px rgba(40, 26, 14, 0.22);
   }
   65% {
     opacity: 1;
-    transform: rotateY(-24deg) skewY(-0.8deg);
+    transform: translateZ(0) rotateY(-24deg);
     box-shadow: 14px 12px 24px rgba(40, 26, 14, 0.18);
   }
   100% {
     opacity: 1;
-    transform: rotateY(0deg) skewY(0deg);
+    transform: translateZ(0) rotateY(0deg);
     box-shadow: 0 0 0 rgba(40, 26, 14, 0);
   }
-}
-
-.leaf-face {
-  position: absolute;
-  inset: 0;
-  border-radius: 4px 16px 16px 4px;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  overflow: hidden;
-}
-
-.leaf-front {
-  background: linear-gradient(90deg, #f3ecde 0%, #fdfcf7 14%, #fbf9f2 88%, #efe6d6 100%);
-  border: 1px solid rgba(135, 114, 83, 0.24);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 28px;
-}
-
-.book-turning-leaf.leaf-cover .leaf-front {
-  background: linear-gradient(145deg, #865745 0%, #6d4435 55%, #5b372a 100%);
-  border-color: rgba(65, 38, 28, 0.45);
-  color: #f8ebda;
 }
 
 .leaf-shine {
   position: absolute;
   inset: 0;
+  pointer-events: none;
   background: linear-gradient(
     105deg,
     transparent 20%,
@@ -1852,25 +1912,28 @@ button {
 
 .leaf-ghost-content {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   width: 100%;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  opacity: 0.78;
+  color: inherit;
 }
 
 .leaf-ghost-top {
   font-family: var(--font-serif);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
   letter-spacing: 0.14em;
+  opacity: 0.78;
 }
 
 .leaf-ghost-main {
   font-family: var(--font-hand);
-  font-size: 24px;
+  font-size: 26px;
+  line-height: 1.3;
 }
 
 .leaf-ghost-lines {
@@ -1886,25 +1949,6 @@ button {
   border-radius: 2px;
   background: currentColor;
   opacity: 0.16;
-}
-
-.leaf-back {
-  transform: rotateY(180deg);
-  background: linear-gradient(90deg, #ede5d5 0%, #f8f4ea 24%, #f4ede0 100%);
-  border: 1px solid rgba(135, 114, 83, 0.2);
-}
-
-.book-turning-leaf.leaf-cover .leaf-back {
-  background: linear-gradient(90deg, #dfcfb8 0%, #f1e6d4 28%, #ebdec9 100%);
-}
-
-.leaf-back-spine-shade {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 0;
-  width: 28%;
-  background: linear-gradient(90deg, transparent, rgba(70, 48, 28, 0.18));
 }
 
 /* Memoir Dual Independent Illustrations in Day Detail */

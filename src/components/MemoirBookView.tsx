@@ -4,16 +4,20 @@ import {
   BookMarked,
   BookOpen,
   CalendarHeart,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
+  Image as ImageIcon,
   Loader2,
-  PenLine,
+  Palette,
   PenTool,
+  Plus,
   Sparkles,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { autoInkForBackground } from '../core/engines/contrastHelper';
 import {
   findMatchingAnniversaries,
   resolveTheme,
@@ -26,10 +30,14 @@ import {
   weekdayTraditional,
 } from '../core/engines/lunarCalendar';
 import {
+  DEFAULT_MEMOIR_COVER_DESIGN,
   formatLocalIsoDate,
+  MEMOIR_COVER_THEMES,
   MOOD_OPTIONS,
   parseIsoDateLocal,
   type DayMemoirRecord,
+  type MemoirCoverDesign,
+  type MemoirCoverFrameId,
   type QuoteEntry,
   type ThemeRuleEntry,
 } from '../core/models';
@@ -41,6 +49,7 @@ import {
   type DuoWorkspaceState,
 } from '../services/duoService';
 import { MoodIcon } from './CustomIcons';
+import { MEMOIR_COVER_ICONS, MemoirCoverCrestSvg } from './MemoirCoverIcons';
 
 const THEME_CATALOG = holidayThemesJson as ThemeRuleEntry[];
 const ALL_QUOTES: QuoteEntry[] = [
@@ -50,40 +59,136 @@ const ALL_QUOTES: QuoteEntry[] = [
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'] as const;
 const TURN_DURATION_MS = 2000;
 
+const COVER_FRAME_OPTIONS: ReadonlyArray<{ id: MemoirCoverFrameId; label: string }> = [
+  { id: 'stitched', label: '手縫虛線' },
+  { id: 'double', label: '經典雙線' },
+  { id: 'corners', label: '古典角框' },
+  { id: 'minimal', label: '極簡無框' },
+];
+
 interface TurningLeafState {
   id: number;
   direction: 'next' | 'prev';
   isCover: boolean;
   labelTop: string;
   labelMain: string;
+  coverBg?: string;
+  coverInk?: string;
 }
 
 interface MemoirBookViewProps {
   workspace: DuoWorkspaceState;
   isDemoMode: boolean;
   onBack: () => void;
-  onUpdateCoverTitle: (title: string) => Promise<void>;
+  onSaveCoverDesign: (params: {
+    title: string;
+    design: MemoirCoverDesign;
+    photoBlob: Blob | null;
+  }) => Promise<void>;
+}
+
+/** Crops & scales an uploaded photo to a crisp square PNG (max 512x512) for the cover medallion */
+async function cropSquareCoverPhoto(file: File): Promise<Blob> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('無法讀取照片'));
+      el.src = url;
+    });
+    const side = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+    const sx = Math.floor(((img.naturalWidth || img.width) - side) / 2);
+    const sy = Math.floor(((img.naturalHeight || img.height) - side) / 2);
+    const outSize = Math.min(512, side);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outSize;
+    canvas.height = outSize;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, outSize, outSize);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/png'),
+    );
+    return blob ?? file;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function resolveCoverVisuals(design: MemoirCoverDesign): {
+  bgStyle: string;
+  shellBg: string;
+  spineBg: string;
+  inkHex: string;
+  accentHex: string;
+  isLight: boolean;
+} {
+  if (design.customColorHex) {
+    const hex = design.customColorHex;
+    const contrast = autoInkForBackground(hex);
+    return {
+      bgStyle: hex,
+      shellBg: hex,
+      spineBg: contrast.isDarkBg ? 'rgba(0, 0, 0, 0.32)' : 'rgba(65, 48, 32, 0.18)',
+      inkHex: contrast.isDarkBg ? '#F8F2E8' : '#2C231C',
+      accentHex: contrast.isDarkBg ? '#F3D5A5' : '#8C583A',
+      isLight: !contrast.isDarkBg,
+    };
+  }
+
+  const preset =
+    MEMOIR_COVER_THEMES.find((t) => t.id === design.themeId) ?? MEMOIR_COVER_THEMES[0];
+  return {
+    bgStyle: preset.gradientCss,
+    shellBg: preset.baseHex,
+    spineBg: preset.spineHex,
+    inkHex: preset.inkHex,
+    accentHex: preset.accentHex,
+    isLight: preset.isLight,
+  };
 }
 
 export function MemoirBookView({
   workspace,
   isDemoMode,
   onBack,
-  onUpdateCoverTitle,
+  onSaveCoverDesign,
 }: MemoirBookViewProps) {
   const { profile, partner, room, anniversaries } = workspace;
   const today = useMemo(() => new Date(), []);
   const todayIso = useMemo(() => formatLocalIsoDate(today), [today]);
 
-  // Starts closed on the tactile hardcover book cover
-  const [showCover, setShowCover] = useState(true);
-  const [editingTitle, setEditingTitle] = useState(false);
+  const savedDesign: MemoirCoverDesign = useMemo(
+    () => ({
+      ...DEFAULT_MEMOIR_COVER_DESIGN,
+      ...(profile.memoir_cover_design ?? {}),
+    }),
+    [profile.memoir_cover_design],
+  );
+
   const defaultCoverTitle = partner
     ? `${profile.display_name} & ${partner.display_name} 的歲月小誌`
     : `${profile.display_name} 的年曆回憶錄`;
-  const effectiveCoverTitle = profile.memoir_cover_title?.trim() || defaultCoverTitle;
-  const [coverTitleDraft, setCoverTitleDraft] = useState(effectiveCoverTitle);
-  const [savingTitle, setSavingTitle] = useState(false);
+  const savedCoverTitle = profile.memoir_cover_title?.trim() || defaultCoverTitle;
+
+  const [showCover, setShowCover] = useState(true);
+  const [customizingCover, setCustomizingCover] = useState(false);
+
+  // Live draft state while editing cover design
+  const [titleDraft, setTitleDraft] = useState(savedCoverTitle);
+  const [designDraft, setDesignDraft] = useState<MemoirCoverDesign>(savedDesign);
+  const [photoBlobDraft, setPhotoBlobDraft] = useState<Blob | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(
+    workspace.memoirCoverPhotoSignedUrl,
+  );
+  const [savingCover, setSavingCover] = useState(false);
+
+  const coverPhotoInputRef = useRef<HTMLInputElement>(null);
 
   const [viewYear, setViewYear] = useState(today.getFullYear());
   const [viewMonth, setViewMonth] = useState(today.getMonth() + 1); // 1..12
@@ -98,15 +203,38 @@ export function MemoirBookView({
   const commitTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setCoverTitleDraft(effectiveCoverTitle);
-  }, [effectiveCoverTitle]);
+    setTitleDraft(savedCoverTitle);
+  }, [savedCoverTitle]);
+
+  useEffect(() => {
+    setDesignDraft(savedDesign);
+  }, [savedDesign]);
+
+  useEffect(() => {
+    setPhotoPreviewUrl((prev) => {
+      if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+      return workspace.memoirCoverPhotoSignedUrl;
+    });
+  }, [workspace.memoirCoverPhotoSignedUrl]);
 
   useEffect(() => {
     return () => {
       if (turnTimerRef.current) window.clearTimeout(turnTimerRef.current);
       if (commitTimerRef.current) window.clearTimeout(commitTimerRef.current);
+      if (photoPreviewUrl && photoPreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(photoPreviewUrl);
+      }
     };
-  }, []);
+  }, [photoPreviewUrl]);
+
+  const activeDesign = customizingCover ? designDraft : savedDesign;
+  const activeCoverTitle = customizingCover
+    ? titleDraft.trim() || defaultCoverTitle
+    : savedCoverTitle;
+  const activeCoverPhotoUrl = customizingCover
+    ? photoPreviewUrl
+    : workspace.memoirCoverPhotoSignedUrl;
+  const coverVisuals = useMemo(() => resolveCoverVisuals(activeDesign), [activeDesign]);
 
   const monthKey = `${viewYear}-${String(viewMonth).padStart(2, '0')}`;
 
@@ -192,8 +320,6 @@ export function MemoirBookView({
     setTurningLeaf({ ...leaf, id: Date.now() });
 
     if (onMidOrLand) {
-      // For backward turns (-172deg -> 0deg), commit destination right as the leaf settles
-      // so the previous page doesn't pop in underneath before the leaf lands on top.
       commitTimerRef.current = window.setTimeout(() => {
         onMidOrLand();
         commitTimerRef.current = null;
@@ -207,12 +333,14 @@ export function MemoirBookView({
   };
 
   const openBookFromCover = () => {
-    if (turningLeaf || editingTitle) return;
+    if (turningLeaf || customizingCover) return;
     triggerLeafTurn({
       direction: 'next',
       isCover: true,
       labelTop: `${today.getFullYear()} MEMOIR`,
-      labelMain: effectiveCoverTitle,
+      labelMain: savedCoverTitle,
+      coverBg: coverVisuals.bgStyle,
+      coverInk: coverVisuals.inkHex,
     });
     setShowCover(false);
   };
@@ -225,7 +353,9 @@ export function MemoirBookView({
         direction: 'prev',
         isCover: true,
         labelTop: `${today.getFullYear()} MEMOIR`,
-        labelMain: effectiveCoverTitle,
+        labelMain: savedCoverTitle,
+        coverBg: coverVisuals.bgStyle,
+        coverInk: coverVisuals.inkHex,
       },
       () => setShowCover(true),
     );
@@ -264,16 +394,50 @@ export function MemoirBookView({
     }
   };
 
-  const handleSaveCoverTitle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = coverTitleDraft.trim().slice(0, 32);
-    if (!cleaned) return;
-    setSavingTitle(true);
+  const handleCoverPhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     try {
-      await onUpdateCoverTitle(cleaned);
-      setEditingTitle(false);
+      const cropped = await cropSquareCoverPhoto(file);
+      setPhotoBlobDraft(cropped);
+      setPhotoPreviewUrl((prev) => {
+        if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(cropped);
+      });
+      setDesignDraft((d) => ({ ...d, iconType: 'photo' }));
     } finally {
-      setSavingTitle(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleCancelCustomizing = () => {
+    setTitleDraft(savedCoverTitle);
+    setDesignDraft(savedDesign);
+    setPhotoBlobDraft(null);
+    setPhotoPreviewUrl((prev) => {
+      if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+      return workspace.memoirCoverPhotoSignedUrl;
+    });
+    setCustomizingCover(false);
+  };
+
+  const handleSubmitCoverDesign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedTitle = titleDraft.trim().slice(0, 32) || defaultCoverTitle;
+    setSavingCover(true);
+    try {
+      await onSaveCoverDesign({
+        title: cleanedTitle,
+        design: {
+          ...designDraft,
+          subtitle: designDraft.subtitle?.trim().slice(0, 36) || null,
+        },
+        photoBlob: designDraft.iconType === 'photo' ? photoBlobDraft : null,
+      });
+      setPhotoBlobDraft(null);
+      setCustomizingCover(false);
+    } finally {
+      setSavingCover(false);
     }
   };
 
@@ -282,7 +446,7 @@ export function MemoirBookView({
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    if (swipeStartX.current === null || editingTitle || selectedDateIso) return;
+    if (swipeStartX.current === null || customizingCover || selectedDateIso) return;
     const dx = e.clientX - swipeStartX.current;
     swipeStartX.current = null;
     if (Math.abs(dx) > 54) {
@@ -411,116 +575,113 @@ export function MemoirBookView({
             年曆回憶錄
           </h1>
           <p className="brand-subtitle">
-            自訂專屬精裝封面，緩緩翻頁回顧每月份的手繪插畫與日常紀錄。
+            自由設計精裝封面與徽章圖示，緩緩翻頁回顧每月份的手繪插畫與日常紀錄。
           </p>
         </div>
       </header>
 
-      {/* Tactile Hardcover Book Container with Realistic 3D Turning Leaf */}
+      {/* Tactile Hardcover Book Container */}
       <section
         className={`memoir-book-shell ${showCover ? 'is-cover-closed' : ''}`}
+        style={showCover ? { background: coverVisuals.shellBg } : undefined}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
       >
-        <div className="book-spine" aria-hidden="true" />
+        <div
+          className="book-spine"
+          style={showCover ? { background: coverVisuals.spineBg } : undefined}
+          aria-hidden="true"
+        />
         {!showCover && <div className="book-bookmark" aria-hidden="true" />}
 
         <div className="book-stage">
           {/* Underneath Active Page */}
           <div className={`book-page-under ${turningLeaf ? 'is-revealing' : ''}`}>
             {showCover ? (
-              /* Hardcover Front Cover */
-              <div className="book-cover-page">
-                <div className="book-cover-frame">
-                  <div className="book-cover-crest" aria-hidden="true">
-                    <svg
-                      width="44"
-                      height="44"
-                      viewBox="0 0 48 48"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <rect x="8" y="10" width="32" height="30" rx="6" />
-                      <path d="M16 6v8M32 6v8M8 19h32" />
-                      <path d="M24 33c-3.2-2.2-6-4.5-6-7.3 0-1.9 1.4-3.2 3.1-3.2 1.2 0 2.2.7 2.9 1.7.7-1 1.7-1.7 2.9-1.7 1.7 0 3.1 1.3 3.1 3.2 0 2.8-2.8 5.1-6 7.3Z" />
-                    </svg>
+              /* Customizable Hardcover Front Cover */
+              <div
+                className="book-cover-page"
+                style={{ background: coverVisuals.bgStyle, color: coverVisuals.inkHex }}
+              >
+                <div
+                  className={`book-cover-frame frame-cover-${activeDesign.frameStyle}`}
+                  style={{
+                    color: coverVisuals.inkHex,
+                    borderColor: `${coverVisuals.accentHex}66`,
+                  }}
+                >
+                  {/* Medallion Crest: Either Uploaded Custom Photo OR Selected SVG Icon */}
+                  <div
+                    className={`book-cover-crest ${
+                      activeDesign.iconType === 'photo' && activeCoverPhotoUrl ? 'has-photo' : ''
+                    }`}
+                    style={{
+                      borderColor: `${coverVisuals.accentHex}88`,
+                      color: coverVisuals.accentHex,
+                    }}
+                  >
+                    {activeDesign.iconType === 'photo' && activeCoverPhotoUrl ? (
+                      <img
+                        src={activeCoverPhotoUrl}
+                        alt="自訂回憶錄封面圖示"
+                        className="book-cover-crest-img"
+                      />
+                    ) : (
+                      <MemoirCoverCrestSvg iconId={activeDesign.iconId} size={38} />
+                    )}
                   </div>
 
-                  <span className="book-cover-kicker">HAND-DRAWN MEMOIR · {today.getFullYear()}</span>
+                  <span className="book-cover-kicker" style={{ color: `${coverVisuals.inkHex}BB` }}>
+                    HAND-DRAWN MEMOIR · {today.getFullYear()}
+                  </span>
 
-                  {editingTitle ? (
-                    <form className="cover-title-edit-form" onSubmit={handleSaveCoverTitle}>
-                      <input
-                        type="text"
-                        className="input cover-title-input"
-                        maxLength={32}
-                        value={coverTitleDraft}
-                        onChange={(e) => setCoverTitleDraft(e.target.value)}
-                        placeholder="輸入回憶錄封面名稱…"
-                        autoFocus
-                      />
-                      <div className="cover-edit-actions">
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          style={{ padding: '7px 12px', fontSize: 12.5 }}
-                          onClick={() => {
-                            setCoverTitleDraft(effectiveCoverTitle);
-                            setEditingTitle(false);
-                          }}
-                        >
-                          <X size={14} />
-                          取消
-                        </button>
-                        <button
-                          type="submit"
-                          className="btn btn-primary"
-                          disabled={savingTitle || !coverTitleDraft.trim()}
-                          style={{ padding: '7px 12px', fontSize: 12.5 }}
-                        >
-                          {savingTitle ? (
-                            <Loader2 size={14} className="spin" />
-                          ) : (
-                            <Check size={14} />
-                          )}
-                          儲存書名
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <div className="bookplate">
-                      <h2 className="book-cover-title">{effectiveCoverTitle}</h2>
-                      <button
-                        type="button"
-                        className="cover-rename-btn"
-                        onClick={() => setEditingTitle(true)}
-                      >
-                        <PenLine size={13} />
-                        修改封面名稱
-                      </button>
-                    </div>
-                  )}
+                  <div className="bookplate">
+                    <h2 className="book-cover-title">{activeCoverTitle}</h2>
+                    {activeDesign.subtitle && (
+                      <p className="book-cover-subtitle">{activeDesign.subtitle}</p>
+                    )}
+                    <button
+                      type="button"
+                      className="cover-rename-btn"
+                      onClick={() =>
+                        customizingCover ? handleCancelCustomizing() : setCustomizingCover(true)
+                      }
+                    >
+                      <Palette size={13} />
+                      {customizingCover ? '收合設計面板' : '自訂封面設計'}
+                    </button>
+                  </div>
 
-                  <p className="book-cover-owners">
+                  <p className="book-cover-owners" style={{ color: `${coverVisuals.inkHex}DD` }}>
                     {partner
                       ? `${profile.display_name} & ${partner.display_name}`
                       : profile.display_name}
                   </p>
 
-                  <button
-                    id="btn-open-memoir-cover"
-                    type="button"
-                    className="cover-open-btn"
-                    onClick={openBookFromCover}
-                  >
-                    <span>翻開回憶錄</span>
-                    <ChevronRight size={16} />
-                  </button>
+                  {!customizingCover && (
+                    <>
+                      <button
+                        id="btn-open-memoir-cover"
+                        type="button"
+                        className="cover-open-btn"
+                        style={{
+                          background: coverVisuals.isLight ? '#2c221b' : coverVisuals.accentHex,
+                          color: coverVisuals.isLight ? '#fdf9f1' : '#3a2218',
+                        }}
+                        onClick={openBookFromCover}
+                      >
+                        <span>翻開回憶錄</span>
+                        <ChevronRight size={16} />
+                      </button>
 
-                  <span className="book-cover-hint">點按鈕或向左滑動緩緩翻開封面</span>
+                      <span
+                        className="book-cover-hint"
+                        style={{ color: `${coverVisuals.inkHex}99` }}
+                      >
+                        點按鈕或向左滑動緩緩翻開封面
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
             ) : (
@@ -581,7 +742,6 @@ export function MemoirBookView({
                         </div>
                       </div>
 
-                      {/* Independent illustrations for me (and partner if linked) */}
                       <div className={`memoir-illus-pair ${partner ? 'has-two' : ''}`}>
                         <div className="memoir-illus-card">
                           <span className="memoir-who">{profile.display_name}</span>
@@ -898,7 +1058,7 @@ export function MemoirBookView({
                         </span>
                       </div>
                       <span className="page-folio">
-                        {effectiveCoverTitle} · 左右滑動翻頁
+                        {savedCoverTitle} · 左右滑動翻頁
                       </span>
                     </div>
                   </>
@@ -907,41 +1067,220 @@ export function MemoirBookView({
             )}
           </div>
 
-          {/* Realistic 3D Physical Turning Leaf Overlay */}
+          {/* Mobile-Safe Single-Plane 3D Turning Leaf (Fixes iOS Safari Missing Text) */}
           {turningLeaf && (
-            <div
-              key={turningLeaf.id}
-              className="book-turn-overlay"
-              aria-hidden="true"
-            >
-              <div
-                className={`book-cast-shadow cast-${turningLeaf.direction}`}
-              />
+            <div key={turningLeaf.id} className="book-turn-overlay" aria-hidden="true">
+              <div className={`book-cast-shadow cast-${turningLeaf.direction}`} />
               <div
                 className={`book-turning-leaf leaf-${turningLeaf.direction} ${
                   turningLeaf.isCover ? 'leaf-cover' : ''
                 }`}
+                style={
+                  turningLeaf.isCover && turningLeaf.coverBg
+                    ? { background: turningLeaf.coverBg, color: turningLeaf.coverInk || '#f8ebda' }
+                    : undefined
+                }
               >
-                <div className="leaf-face leaf-front">
-                  <div className="leaf-shine" />
-                  <div className="leaf-ghost-content">
-                    <span className="leaf-ghost-top">{turningLeaf.labelTop}</span>
-                    <strong className="leaf-ghost-main">{turningLeaf.labelMain}</strong>
-                    <div className="leaf-ghost-lines">
-                      <span />
-                      <span />
-                      <span />
-                    </div>
+                <div className="leaf-shine" />
+                <div className="leaf-ghost-content">
+                  <span className="leaf-ghost-top">{turningLeaf.labelTop}</span>
+                  <strong className="leaf-ghost-main">{turningLeaf.labelMain}</strong>
+                  <div className="leaf-ghost-lines">
+                    <span />
+                    <span />
+                    <span />
                   </div>
-                </div>
-                <div className="leaf-face leaf-back">
-                  <div className="leaf-back-spine-shade" />
                 </div>
               </div>
             </div>
           )}
         </div>
       </section>
+
+      {/* Live Cover Customization Panel (shown below the live cover preview) */}
+      {showCover && customizingCover && (
+        <form className="section-card cover-designer-card" onSubmit={handleSubmitCoverDesign}>
+          <div className="section-header">
+            <h2 className="section-title">
+              <Palette size={16} />
+              自訂回憶錄封面設計
+            </h2>
+            <span className="section-hint">上方封面即時預覽</span>
+          </div>
+
+          {/* Book Title & Subtitle */}
+          <div className="field">
+            <label htmlFor="memoir-title-input" className="field-label">
+              封面書名
+            </label>
+            <input
+              id="memoir-title-input"
+              type="text"
+              className="input"
+              maxLength={32}
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              placeholder="為你們的回憶錄取個專屬書名…"
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="memoir-subtitle-input" className="field-label">
+              封面副標題（選填）
+            </label>
+            <input
+              id="memoir-subtitle-input"
+              type="text"
+              className="input"
+              maxLength={36}
+              value={designDraft.subtitle ?? ''}
+              onChange={(e) =>
+                setDesignDraft((d) => ({ ...d, subtitle: e.target.value }))
+              }
+              placeholder="例如：一起收集平凡裡的微光"
+            />
+          </div>
+
+          {/* Cover Color / Cloth Theme */}
+          <div className="field">
+            <span className="field-label">封面精裝布色</span>
+            <div className="swatch-row">
+              {MEMOIR_COVER_THEMES.map((theme) => {
+                const active = !designDraft.customColorHex && designDraft.themeId === theme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    className={`swatch-btn ${active ? 'active' : ''}`}
+                    style={{ background: theme.baseHex }}
+                    title={theme.label}
+                    aria-label={`選擇封面色：${theme.label}`}
+                    onClick={() =>
+                      setDesignDraft((d) => ({
+                        ...d,
+                        themeId: theme.id,
+                        customColorHex: null,
+                      }))
+                    }
+                  />
+                );
+              })}
+              <label className="color-input-wrap" title="自訂任意封面顏色">
+                <Plus size={16} />
+                <input
+                  type="color"
+                  value={designDraft.customColorHex ?? '#6D4435'}
+                  onChange={(e) =>
+                    setDesignDraft((d) => ({
+                      ...d,
+                      customColorHex: e.target.value.toUpperCase(),
+                    }))
+                  }
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Frame Border Style */}
+          <div className="field">
+            <span className="field-label">封面壓框樣式</span>
+            <div className="chip-group">
+              {COVER_FRAME_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`chip ${designDraft.frameStyle === opt.id ? 'active' : ''}`}
+                  onClick={() => setDesignDraft((d) => ({ ...d, frameStyle: opt.id }))}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Crest Icon Mode: SVG Library vs Custom Uploaded Photo */}
+          <div className="field">
+            <div className="section-header">
+              <span className="field-label">封面徽章小圖示</span>
+              <div className="segmented-control">
+                <button
+                  type="button"
+                  className={`seg-btn ${designDraft.iconType === 'svg' ? 'active' : ''}`}
+                  onClick={() => setDesignDraft((d) => ({ ...d, iconType: 'svg' }))}
+                >
+                  <Sparkles size={12} />
+                  素材庫 SVG
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${designDraft.iconType === 'photo' ? 'active' : ''}`}
+                  onClick={() => setDesignDraft((d) => ({ ...d, iconType: 'photo' }))}
+                >
+                  <ImageIcon size={12} />
+                  上傳照片
+                </button>
+              </div>
+            </div>
+
+            {designDraft.iconType === 'svg' ? (
+              <div className="crest-svg-grid">
+                {MEMOIR_COVER_ICONS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`crest-svg-option ${
+                      designDraft.iconId === item.id ? 'active' : ''
+                    }`}
+                    onClick={() =>
+                      setDesignDraft((d) => ({ ...d, iconType: 'svg', iconId: item.id }))
+                    }
+                  >
+                    <MemoirCoverCrestSvg iconId={item.id} size={26} />
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <input
+                  ref={coverPhotoInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={handleCoverPhotoSelected}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => coverPhotoInputRef.current?.click()}
+                >
+                  <Camera size={16} />
+                  {photoPreviewUrl ? '更換封面照片' : '選擇照片作為封面徽章'}
+                </button>
+                <p className="section-hint">
+                  會自動裁切為圓形精裝書章比例並呈現在上方封面中央。
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="btn-row" style={{ marginTop: 4 }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={savingCover}
+              onClick={handleCancelCustomizing}
+            >
+              <X size={15} />
+              取消
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={savingCover}>
+              {savingCover ? <Loader2 size={15} className="spin" /> : <Check size={15} />}
+              儲存封面設計
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }
