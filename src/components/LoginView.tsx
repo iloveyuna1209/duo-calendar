@@ -54,16 +54,16 @@ export function LoginView({ onContinueDemo }: LoginViewProps) {
             農曆、節日換膚與自動對比
           </div>
           <div className="login-feat-item">
-            <strong>AI 劇情工作室</strong>
-            專屬角色生圖＋外圍去背
+            <strong>自動手繪插畫</strong>
+            前一日排程繪製個人去背插畫
+          </div>
+          <div className="login-feat-item">
+            <strong>翻頁回憶錄</strong>
+            書本式翻閱每月份的日常紀錄
           </div>
           <div className="login-feat-item">
             <strong>手繪便利貼</strong>
-            即時打氣與戳一下互動
-          </div>
-          <div className="login-feat-item">
-            <strong>純 PWA 免設定</strong>
-            Safari 加入主畫面立即用
+            即時打氣、完成小事分享與互戳
           </div>
         </div>
       </section>

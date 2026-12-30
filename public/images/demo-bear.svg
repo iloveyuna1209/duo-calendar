@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 210" fill="none">
+  <!-- Cozy hand-drawn white bear with terracotta scarf & warm mug -->
+  <g stroke="#24211E" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Subtle floor shadow -->
+    <ellipse cx="120" cy="186" rx="68" ry="10" fill="#E8DFCF" stroke="none" opacity="0.65" />
+    <!-- Little sparkles -->
+    <path d="M46 58 L46 46 M40 52 L52 52" stroke="#E88D67" stroke-width="2.6" />
+    <path d="M192 48 L192 38 M187 43 L197 43" stroke="#D9A05B" stroke-width="2.4" />
+    <!-- Bear ears -->
+    <circle cx="80" cy="56" r="18" fill="#FFFFFF" />
+    <circle cx="80" cy="56" r="8" fill="#F6D4C2" stroke="none" />
+    <circle cx="158" cy="56" r="18" fill="#FFFFFF" />
+    <circle cx="158" cy="56" r="8" fill="#F6D4C2" stroke="none" />
+    <!-- Bear body -->
+    <path d="M72 178 C66 146 74 118 90 108 L148 108 C164 118 172 146 166 178 C154 185 84 185 72 178 Z" fill="#FFFFFF" />
+    <!-- Bear head -->
+    <ellipse cx="119" cy="86" rx="48" ry="42" fill="#FFFFFF" />
+    <!-- Blush cheeks -->
+    <ellipse cx="90" cy="94" rx="8" ry="5" fill="#F3B8A6" stroke="none" opacity="0.8" />
+    <ellipse cx="148" cy="94" rx="8" ry="5" fill="#F3B8A6" stroke="none" opacity="0.8" />
+    <!-- Eyes & snout -->
+    <circle cx="101" cy="82" r="3.4" fill="#24211E" stroke="none" />
+    <circle cx="137" cy="82" r="3.4" fill="#24211E" stroke="none" />
+    <ellipse cx="119" cy="92" rx="13" ry="10" fill="#FDF6EC" stroke="none" />
+    <ellipse cx="119" cy="89" rx="4.5" ry="3.2" fill="#24211E" stroke="none" />
+    <path d="M114 96 Q119 100 124 96" stroke-width="2.6" />
+    <!-- Terracotta striped scarf -->
+    <path d="M84 116 Q119 130 154 116 Q156 128 148 133 Q119 144 90 133 Q82 128 84 116 Z" fill="#E88D67" />
+    <path d="M134 128 L146 154 Q138 158 128 154 L123 132 Z" fill="#E88D67" />
+    <path d="M102 124 L105 134 M120 127 L120 137" stroke="#FDFCF9" stroke-width="2.4" />
+    <!-- Warm tea mug held in paws -->
+    <rect x="96" y="142" width="32" height="28" rx="7" fill="#F5DFB8" />
+    <path d="M128 148 C138 148 138 164 128 164" />
+    <path d="M105 135 Q107 128 104 122 M116 134 Q119 127 116 121" stroke="#B69E86" stroke-width="2.2" />
+    <!-- Paws -->
+    <ellipse cx="95" cy="155" rx="9" ry="7" fill="#FFFFFF" />
+    <ellipse cx="133" cy="156" rx="9" ry="7" fill="#FFFFFF" />
+  </g>
+</svg>

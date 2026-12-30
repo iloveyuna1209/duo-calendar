@@ -30,12 +30,25 @@ Deno.serve(async (req) => {
     const user = await requireAuthUser(req);
     if (!user) return errorResponse("Unauthorized", 401);
 
-    const { action, invite_code, timezone } = await req.json();
+    const { action, invite_code, timezone, room_id } = await req.json();
     const supabase = getServiceClient();
 
     if (action === "create") {
+      // Reuse existing non-archived room if user is already in one (prevents duplicate orphan rooms)
+      const { data: existingMemberships } = await supabase
+        .from("room_members")
+        .select("room_id, rooms(*)")
+        .eq("user_id", user.id);
+
+      for (const m of existingMemberships ?? []) {
+        const existingRoom = m.rooms as unknown as { id: string; status: string } | null;
+        if (existingRoom && existingRoom.status !== "archived") {
+          return jsonResponse({ room: existingRoom, reused: true });
+        }
+      }
+
       const tz = timezone ?? "Asia/Taipei";
-      let inviteCode = generateInviteCode();
+      const inviteCode = generateInviteCode();
 
       const { data: room, error: roomErr } = await supabase
         .from("rooms")
@@ -80,6 +93,23 @@ Deno.serve(async (req) => {
         return jsonResponse({ room, already_member: true });
       }
 
+      // Check if joining user is already in another non-archived room
+      const { data: myMemberships } = await supabase
+        .from("room_members")
+        .select("room_id, rooms(id, status)")
+        .eq("user_id", user.id);
+
+      for (const m of myMemberships ?? []) {
+        const otherRoom = m.rooms as unknown as { id: string; status: string } | null;
+        if (!otherRoom || otherRoom.status === "archived" || otherRoom.id === room.id) continue;
+        if (otherRoom.status === "active") {
+          return errorResponse("請先解除目前的雙人連動，再加入其他房間", 409);
+        }
+        // Clean up own unused waiting room before joining partner's room
+        await supabase.from("rooms").update({ status: "archived" }).eq("id", otherRoom.id);
+        await supabase.from("room_members").delete().eq("room_id", otherRoom.id);
+      }
+
       if (members.length >= room.max_members) {
         return errorResponse("Room is full", 409);
       }
@@ -107,7 +137,64 @@ Deno.serve(async (req) => {
       return jsonResponse({ room: updatedRoom });
     }
 
-    return errorResponse("Unsupported action (use 'create' or 'join')", 400);
+    if (action === "leave") {
+      let targetRoomId: string | null = room_id ?? null;
+
+      if (!targetRoomId) {
+        const { data: memberships } = await supabase
+          .from("room_members")
+          .select("room_id, rooms(id, status)")
+          .eq("user_id", user.id);
+
+        for (const m of memberships ?? []) {
+          const r = m.rooms as unknown as { id: string; status: string } | null;
+          if (r && r.status !== "archived") {
+            targetRoomId = r.id;
+            break;
+          }
+        }
+      }
+
+      if (!targetRoomId) {
+        return jsonResponse({ ok: true, already_unlinked: true });
+      }
+
+      // Verify membership
+      const { data: members } = await supabase
+        .from("room_members")
+        .select("user_id")
+        .eq("room_id", targetRoomId);
+
+      const isMember = members?.some((m) => m.user_id === user.id);
+      if (!isMember) {
+        return errorResponse("Forbidden room access", 403);
+      }
+
+      // Archive room and remove memberships so both users cleanly revert to solo mode
+      // while preserving all personal daily illustrations, wins, and mood entries.
+      await supabase
+        .from("rooms")
+        .update({ status: "archived" })
+        .eq("id", targetRoomId);
+
+      await supabase
+        .from("room_members")
+        .delete()
+        .eq("room_id", targetRoomId);
+
+      // Reset view mode back to 'me' for affected users
+      const memberIds = (members ?? []).map((m) => m.user_id);
+      if (memberIds.length > 0) {
+        await supabase
+          .from("profiles")
+          .update({ widget_view_mode: "me" })
+          .in("id", memberIds);
+      }
+
+      return jsonResponse({ ok: true, unlinked_room_id: targetRoomId });
+    }
+
+    return errorResponse("Unsupported action (use 'create', 'join', or 'leave')", 400);
   } catch (err) {
     return errorResponse(String(err), 500);
   }

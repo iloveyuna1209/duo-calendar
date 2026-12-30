@@ -7,7 +7,7 @@ import {
 } from "../_shared/supabase.ts";
 
 const SHEET_MODEL =
-  Deno.env.get("GEMINI_SHEET_MODEL") ?? "gemini-3-pro-image";
+  Deno.env.get("GEMINI_SHEET_MODEL") ?? "gemini-nano-banana-3";
 
 const CHARACTER_SHEET_PROMPT = `
 Convert the subject in the reference photo into a super-cute minimalist hand-drawn ink doodle mascot character sheet.

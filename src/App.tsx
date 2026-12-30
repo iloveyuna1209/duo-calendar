@@ -1,47 +1,59 @@
-import {
-  CalendarDays,
-  HeartHandshake,
-  Loader2,
-  PenTool,
-  Sparkles,
-} from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import { autoInkForBackground } from './core/engines/contrastHelper';
 import {
   formatLocalIsoDate,
   getStatusMeta,
   type MoodCode,
-  type QuoteStyle,
   type UserStatusCode,
   type ViewMode,
-  type VisibilityMode,
 } from './core/models';
-import { AiStudioView } from './components/AiStudioView';
 import { CalendarHomeView } from './components/CalendarHomeView';
 import { DoodleCheerView } from './components/DoodleCheerView';
 import { LoginView } from './components/LoginView';
-import { PartnerSettingsView } from './components/PartnerSettingsView';
+import { MemoirBookView } from './components/MemoirBookView';
+import { OnboardingView } from './components/OnboardingView';
+import { SettingsView } from './components/SettingsView';
 import {
-  createDailyTask,
+  createDailyWin,
   createDefaultDemoState,
-  deleteDailyTask,
+  createDemoPartnerBundle,
+  createRoomAnniversary,
+  deleteDailyWin,
+  deleteRoomAnniversary,
   fetchSupabaseWorkspace,
   invokePairRoom,
   invokeRecordAction,
   loadDemoState,
   saveDemoState,
-  toggleDailyTaskDone,
   updateProfileFields,
-  updateRoomAnniversary,
   uploadAndGenerateCharacterSheet,
-  uploadApprovedIllustration,
   uploadDoodleAndSend,
   upsertDailyEntry,
   type DuoWorkspaceState,
 } from './services/duoService';
 import { supabase } from './services/supabaseClient';
 
-type TabKey = 'home' | 'studio' | 'doodle' | 'partner';
+type PageKey = 'home' | 'memoir' | 'doodle' | 'settings';
+
+function generateRandomInviteCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 6; i += 1) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('無法讀取圖片資料'));
+    reader.readAsDataURL(blob);
+  });
+}
 
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -50,15 +62,43 @@ export function App() {
 
   const [workspace, setWorkspace] = useState<DuoWorkspaceState | null>(null);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>('home');
+  const [activePage, setActivePage] = useState<PageKey>('home');
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast(message);
-    window.setTimeout(() => {
-      setToast((curr) => (curr === message ? null : curr));
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
     }, 2800);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Apply custom Application Background Color dynamically to CSS variables
+  const appBgHex = workspace?.profile.app_bg_hex ?? '#F6F3EC';
+  useEffect(() => {
+    const root = document.documentElement;
+    const ink = autoInkForBackground(appBgHex);
+    root.style.setProperty('--paper-canvas', appBgHex);
+    root.style.setProperty('--canvas-ink', ink.inkHex);
+    root.style.setProperty('--canvas-muted', ink.mutedInkHex);
+    if (ink.isDarkBg) {
+      root.classList.add('canvas-dark');
+    } else {
+      root.classList.remove('canvas-dark');
+    }
+  }, [appBgHex]);
 
   // Auth listener
   useEffect(() => {
@@ -82,17 +122,20 @@ export function App() {
     };
   }, []);
 
-  const refreshCloudWorkspace = useCallback(async (userId: string) => {
-    setLoadingWorkspace(true);
-    try {
-      const data = await fetchSupabaseWorkspace(userId);
-      setWorkspace(data);
-    } catch (e) {
-      showToast(`載入雲端資料失敗：${String(e)}`);
-    } finally {
-      setLoadingWorkspace(false);
-    }
-  }, [showToast]);
+  const refreshCloudWorkspace = useCallback(
+    async (userId: string) => {
+      setLoadingWorkspace(true);
+      try {
+        const data = await fetchSupabaseWorkspace(userId);
+        setWorkspace(data);
+      } catch (e) {
+        showToast(`載入雲端資料失敗：${String(e)}`);
+      } finally {
+        setLoadingWorkspace(false);
+      }
+    },
+    [showToast],
+  );
 
   // Load workspace when signed in or demo mode enabled
   useEffect(() => {
@@ -128,9 +171,22 @@ export function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'daily_tasks' }, () => {
         refreshCloudWorkspace(userId);
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'daily_entries' }, () => {
+        refreshCloudWorkspace(userId);
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => {
         refreshCloudWorkspace(userId);
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'room_members' }, () => {
+        refreshCloudWorkspace(userId);
+      })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'room_anniversaries' },
+        () => {
+          refreshCloudWorkspace(userId);
+        },
+      )
       .subscribe();
 
     return () => {
@@ -172,6 +228,60 @@ export function App() {
   const isDemo = demoMode || !session;
   const todayIso = formatLocalIsoDate();
 
+  // First-time onboarding setup
+  if (!workspace.profile.onboarding_completed) {
+    return (
+      <OnboardingView
+        profile={workspace.profile}
+        existingSheetUrl={workspace.characterSheetSignedUrl}
+        onComplete={async (params) => {
+          if (isDemo) {
+            const persistedSheetUrl = params.characterBlob
+              ? await blobToDataUrl(params.characterBlob)
+              : params.characterPreviewUrl && !params.characterPreviewUrl.startsWith('blob:')
+                ? params.characterPreviewUrl
+                : null;
+            mutateDemo((prev) => ({
+              ...prev,
+              profile: {
+                ...prev.profile,
+                display_name: params.displayName,
+                birthday: params.birthday,
+                character_prompt_desc: params.characterDesc || prev.profile.character_prompt_desc,
+                onboarding_completed: true,
+              },
+              characterSheetSignedUrl: persistedSheetUrl ?? prev.characterSheetSignedUrl,
+            }));
+            showToast('初始設定完成，歡迎開始使用雙人年曆！');
+            return;
+          }
+
+          await updateProfileFields(workspace.profile.id, {
+            display_name: params.displayName,
+            birthday: params.birthday,
+            character_prompt_desc: params.characterDesc || null,
+            onboarding_completed: true,
+          });
+
+          if (params.characterBlob) {
+            try {
+              await uploadAndGenerateCharacterSheet({
+                userId: workspace.profile.id,
+                blob: params.characterBlob,
+                description: params.characterDesc,
+              });
+            } catch (err) {
+              showToast(`個人資料已儲存；角色生成暫時失敗，稍後可在「設定」重試：${String(err)}`);
+            }
+          }
+
+          await refreshCloudWorkspace(workspace.profile.id);
+          showToast('初始設定完成！');
+        }}
+      />
+    );
+  }
+
   const handleStatusChange = async (status: UserStatusCode, customLabel?: string) => {
     const meta = getStatusMeta(status);
     const label = customLabel ?? meta.defaultLabel;
@@ -188,7 +298,7 @@ export function App() {
           status_expires_at: expiresAt,
         },
       }));
-      showToast(`狀態已切換為：${meta.emoji} ${label}`);
+      showToast(`狀態已切換為：${label}`);
       return;
     }
 
@@ -214,7 +324,7 @@ export function App() {
         status_label: label,
         expires_in_minutes: status === 'free' ? 0 : 120,
       });
-      showToast(`已同步狀態：${meta.emoji} ${label}`);
+      showToast(`已同步狀態：${label}`);
     } catch (e) {
       showToast(`狀態更新失敗：${String(e)}`);
     }
@@ -256,12 +366,22 @@ export function App() {
     }
   };
 
-  const handlePoke = async () => {
+  const handlePoke = async (): Promise<boolean> => {
+    if (!workspace.partner) {
+      showToast('至「設定」完成雙人連動後，就能互相戳一下囉！');
+      return false;
+    }
+
+    if (workspace.latestPoke && workspace.latestPoke.sender_id === workspace.profile.id) {
+      showToast(`需要等 ${workspace.partner.display_name} 回戳之後才能繼續戳喔！`);
+      return false;
+    }
+
     const newPoke = {
       id: `poke-${Date.now()}`,
       room_id: workspace.room?.id ?? 'solo',
       sender_id: workspace.profile.id,
-      receiver_id: workspace.partner?.id ?? null,
+      receiver_id: workspace.partner.id,
       entry_date: todayIso,
       kind: 'poke' as const,
       content: null,
@@ -272,18 +392,22 @@ export function App() {
     if (isDemo) {
       mutateDemo((prev) => ({
         ...prev,
+        latestPoke: newPoke,
         interactions: [newPoke, ...prev.interactions],
       }));
-      return;
+      showToast(`已戳了 ${workspace.partner.display_name} 一下，等待對方回戳！`);
+      return true;
     }
 
     if (!workspace.room) {
       showToast('配對房間後，戳一下就會即時通知對方喔！');
-      return;
+      return false;
     }
 
     setWorkspace((prev) =>
-      prev ? { ...prev, interactions: [newPoke, ...prev.interactions] } : prev,
+      prev
+        ? { ...prev, latestPoke: newPoke, interactions: [newPoke, ...prev.interactions] }
+        : prev,
     );
     try {
       await invokeRecordAction({
@@ -291,82 +415,66 @@ export function App() {
         room_id: workspace.room.id,
         entry_date: todayIso,
       });
+      return true;
     } catch (e) {
       showToast(`戳一下失敗：${String(e)}`);
+      await refreshCloudWorkspace(workspace.profile.id);
+      return false;
     }
   };
 
-  const handleSaveQuote = async (quoteText: string) => {
-    if (isDemo) {
-      mutateDemo((prev) => ({
-        ...prev,
-        profile: { ...prev.profile, latest_quote_text: quoteText },
-      }));
-      return;
-    }
-    setWorkspace((prev) =>
-      prev ? { ...prev, profile: { ...prev.profile, latest_quote_text: quoteText } } : prev,
-    );
-    try {
-      await updateProfileFields(workspace.profile.id, { latest_quote_text: quoteText });
-    } catch {
-      // ignore minor failure
-    }
+  const handleSimulatePartnerPokeBack = () => {
+    if (!isDemo || !workspace.partner) return;
+    const partnerPoke = {
+      id: `poke-partner-${Date.now()}`,
+      room_id: workspace.room?.id ?? 'demo-room',
+      sender_id: workspace.partner.id,
+      receiver_id: workspace.profile.id,
+      entry_date: todayIso,
+      kind: 'poke' as const,
+      content: null,
+      asset_url: null,
+      created_at: new Date().toISOString(),
+    };
+    mutateDemo((prev) => ({
+      ...prev,
+      latestPoke: partnerPoke,
+      interactions: [partnerPoke, ...prev.interactions],
+    }));
+    showToast(`${workspace.partner.display_name} 回戳了你一下！現在輪到你囉`);
   };
 
-  const handleAddTask = async (title: string, visibility: VisibilityMode) => {
+  const handleAddWin = async (title: string) => {
     if (isDemo) {
       const created = {
-        id: `task-${Date.now()}`,
+        id: `win-${Date.now()}`,
         user_id: workspace.profile.id,
         entry_date: todayIso,
         title,
-        is_done: false,
+        is_done: true,
         is_pinned_widget: true,
-        visibility,
+        visibility: 'pair' as const,
         sort_order: workspace.tasks.length,
       };
       mutateDemo((prev) => ({ ...prev, tasks: [...prev.tasks, created] }));
+      showToast('已分享今日完成小事');
       return;
     }
     try {
-      const created = await createDailyTask({
+      const created = await createDailyWin({
         userId: workspace.profile.id,
         entryDate: todayIso,
         title,
-        visibility,
         sortOrder: workspace.tasks.length,
       });
       setWorkspace((prev) => (prev ? { ...prev, tasks: [...prev.tasks, created] } : prev));
+      showToast('已分享今日完成小事');
     } catch (e) {
-      showToast(`新增小事失敗：${String(e)}`);
+      showToast(`新增分享失敗：${String(e)}`);
     }
   };
 
-  const handleToggleTask = async (taskId: string, isDone: boolean) => {
-    if (isDemo) {
-      mutateDemo((prev) => ({
-        ...prev,
-        tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, is_done: isDone } : t)),
-      }));
-      return;
-    }
-    setWorkspace((prev) =>
-      prev
-        ? {
-            ...prev,
-            tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, is_done: isDone } : t)),
-          }
-        : prev,
-    );
-    try {
-      await toggleDailyTaskDone(taskId, isDone);
-    } catch (e) {
-      showToast(`更新小事失敗：${String(e)}`);
-    }
-  };
-
-  const handleDeleteTask = async (taskId: string) => {
+  const handleDeleteWin = async (taskId: string) => {
     if (isDemo) {
       mutateDemo((prev) => ({
         ...prev,
@@ -378,17 +486,13 @@ export function App() {
       prev ? { ...prev, tasks: prev.tasks.filter((t) => t.id !== taskId) } : prev,
     );
     try {
-      await deleteDailyTask(taskId);
+      await deleteDailyWin(taskId);
     } catch (e) {
-      showToast(`刪除小事失敗：${String(e)}`);
+      showToast(`刪除失敗：${String(e)}`);
     }
   };
 
-  const handleSaveEntry = async (payload: {
-    mood: MoodCode | null;
-    reflection: string;
-    visibility: VisibilityMode;
-  }) => {
+  const handleSaveEntry = async (payload: { mood: MoodCode | null; reflection: string }) => {
     if (isDemo) {
       mutateDemo((prev) => ({
         ...prev,
@@ -398,7 +502,7 @@ export function App() {
           entry_date: todayIso,
           mood: payload.mood,
           reflection: payload.reflection.trim() || null,
-          reflection_visibility: payload.visibility,
+          reflection_visibility: 'pair',
         },
       }));
       showToast('已儲存今日心情小記');
@@ -410,7 +514,6 @@ export function App() {
         entryDate: todayIso,
         mood: payload.mood,
         reflection: payload.reflection,
-        visibility: payload.visibility,
       });
       setWorkspace((prev) => (prev ? { ...prev, entry: saved } : prev));
       showToast('已儲存今日心情小記');
@@ -419,69 +522,21 @@ export function App() {
     }
   };
 
-  const handleApproveIllustration = async (params: {
-    blob: Blob;
-    previewUrl: string;
-    quoteText: string;
-    holidayTag: string | null;
-    illustrationId?: string;
-  }) => {
-    if (isDemo) {
-      const dataUrl = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.readAsDataURL(params.blob);
-      });
-      mutateDemo((prev) => ({
-        ...prev,
-        profile: { ...prev.profile, latest_quote_text: params.quoteText },
-        illustration: {
-          id: `illus-${Date.now()}`,
-          room_id: prev.room?.id ?? null,
-          owner_id: prev.profile.id,
-          entry_date: todayIso,
-          quote_text_snapshot: params.quoteText,
-          holiday_tag: params.holidayTag,
-          prompt_script: null,
-          raw_image_url: null,
-          processed_png_url: dataUrl,
-          signed_image_url: dataUrl,
-          status: 'approved',
-          reroll_count: 0,
-          model_used: 'local-cutout',
-        },
-      }));
-      showToast('已將透明去背插畫套用到今日年曆！');
-      setActiveTab('home');
-      return;
-    }
-
-    await uploadApprovedIllustration({
-      userId: workspace.profile.id,
-      roomId: workspace.room?.id ?? null,
-      entryDate: todayIso,
-      blob: params.blob,
-      illustrationId: params.illustrationId,
-      quoteText: params.quoteText,
-      holidayTag: params.holidayTag,
-    });
-    await updateProfileFields(workspace.profile.id, { latest_quote_text: params.quoteText });
-    await refreshCloudWorkspace(workspace.profile.id);
-    showToast('已套用並同步今日插畫給雙方！');
-    setActiveTab('home');
-  };
-
   const handleSendCheer = async (params: {
     cheerText: string;
     doodleBlob: Blob | null;
     doodleDataUrl: string | null;
   }) => {
     if (isDemo) {
+      if (!workspace.partner) {
+        showToast('請先至「設定」連動夥伴後再傳送便利貼喔！');
+        return;
+      }
       const item = {
         id: `cheer-${Date.now()}`,
         room_id: workspace.room?.id ?? 'demo-room',
         sender_id: workspace.profile.id,
-        receiver_id: workspace.partner?.id ?? null,
+        receiver_id: workspace.partner.id,
         entry_date: todayIso,
         kind: (params.doodleDataUrl ? 'cheer_doodle' : 'cheer_text') as
           | 'cheer_doodle'
@@ -500,7 +555,7 @@ export function App() {
     }
 
     if (!workspace.room) {
-      showToast('請先至「雙人設定」建立或加入房間，才能傳送給對方喔！');
+      showToast('請先至「設定」建立或加入房間，才能傳送給對方喔！');
       return;
     }
 
@@ -519,15 +574,34 @@ export function App() {
     }
   };
 
+  // Interactive Create / Join / Leave Room (Works in BOTH Supabase & Demo mode!)
   const handleCreateRoom = async () => {
     if (isDemo) {
-      showToast('單機預覽模式已內建範例房間 DUO826；登入 Google 即可建立真實連動房間！');
+      const code = generateRandomInviteCode();
+      mutateDemo((prev) => ({
+        ...prev,
+        room: {
+          id: `demo-room-${Date.now()}`,
+          invite_code: code,
+          max_members: 2,
+          anchor_timezone: 'Asia/Taipei',
+          linked_since_date: null,
+          anniversary_date: null,
+          status: 'waiting',
+        },
+        partner: null,
+        partnerIllustration: null,
+        partnerTasks: [],
+        partnerEntry: null,
+        latestPoke: null,
+      }));
+      showToast(`已建立模擬房間（邀請碼 ${code}），可點下方按鈕模擬夥伴加入！`);
       return;
     }
     try {
       const created = await invokePairRoom('create');
       await refreshCloudWorkspace(workspace.profile.id);
-      showToast(`房間已建立！邀請碼：${created.invite_code}`);
+      showToast(`房間已建立！邀請碼：${created?.invite_code ?? ''}`);
     } catch (e) {
       showToast(`建立房間失敗：${String(e)}`);
     }
@@ -535,22 +609,88 @@ export function App() {
 
   const handleJoinRoom = async (code: string) => {
     if (isDemo) {
-      showToast('登入 Google 帳號後即可輸入真實 6 碼邀請碼與另一半同步！');
+      const bundle = createDemoPartnerBundle(todayIso);
+      mutateDemo((prev) => ({
+        ...prev,
+        profile: { ...prev.profile, widget_view_mode: 'dual' },
+        room: {
+          id: `demo-room-${code}`,
+          invite_code: code,
+          max_members: 2,
+          anchor_timezone: 'Asia/Taipei',
+          linked_since_date: todayIso,
+          anniversary_date: null,
+          status: 'active',
+        },
+        partner: bundle.partner,
+        partnerIllustration: bundle.partnerIllustration,
+        partnerTasks: bundle.partnerTasks,
+        partnerEntry: bundle.partnerEntry,
+        interactions: [bundle.welcomeCheer],
+        latestPoke: null,
+      }));
+      showToast(`已透過邀請碼 ${code} 與 兔兔 連動！回到主畫面可檢視雙方獨立年曆`);
       return;
     }
     try {
-      await invokePairRoom('join', code);
+      await invokePairRoom('join', { inviteCode: code });
       await refreshCloudWorkspace(workspace.profile.id);
-      showToast('配對成功！開始計算兩人的連動天數 ✨');
+      showToast('連動成功！已開始計算兩人的連動天數');
     } catch (e) {
       showToast(`加入失敗：${String(e)}`);
+    }
+  };
+
+  const handleSimulatePartnerJoin = () => {
+    if (!isDemo || !workspace.room) return;
+    const bundle = createDemoPartnerBundle(todayIso);
+    mutateDemo((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, widget_view_mode: 'dual' },
+      room: prev.room
+        ? { ...prev.room, status: 'active', linked_since_date: todayIso }
+        : null,
+      partner: bundle.partner,
+      partnerIllustration: bundle.partnerIllustration,
+      partnerTasks: bundle.partnerTasks,
+      partnerEntry: bundle.partnerEntry,
+      interactions: [bundle.welcomeCheer],
+      latestPoke: null,
+    }));
+    showToast('夥伴「兔兔」已輸入邀請碼加入！現在為雙人連動狀態');
+  };
+
+  const handleLeaveRoom = async () => {
+    if (isDemo) {
+      mutateDemo((prev) => ({
+        ...prev,
+        profile: { ...prev.profile, widget_view_mode: 'me' },
+        room: null,
+        partner: null,
+        partnerIllustration: null,
+        partnerTasks: [],
+        partnerEntry: null,
+        interactions: [],
+        latestPoke: null,
+      }));
+      showToast('已解除雙人連動，回到單人獨立年曆模式');
+      return;
+    }
+
+    try {
+      await invokePairRoom('leave', { roomId: workspace.room?.id ?? null });
+      await refreshCloudWorkspace(workspace.profile.id);
+      showToast('已解除雙人連動，你的個人紀錄皆已保留');
+    } catch (e) {
+      showToast(`解除連動失敗：${String(e)}`);
     }
   };
 
   const handleUpdateProfile = async (fields: {
     display_name?: string;
     birthday?: string | null;
-    quote_style?: QuoteStyle;
+    app_bg_hex?: string | null;
+    memoir_cover_title?: string | null;
     show_lunar?: boolean;
   }) => {
     if (isDemo) {
@@ -568,22 +708,64 @@ export function App() {
     }
   };
 
-  const handleUpdateAnniversary = async (date: string | null) => {
+  const handleAddAnniversary = async (title: string, anniversaryDate: string) => {
+    if (isDemo) {
+      const created = {
+        id: `anniv-${Date.now()}`,
+        room_id: workspace.room?.id ?? null,
+        owner_id: workspace.profile.id,
+        title,
+        anniversary_date: anniversaryDate,
+      };
+      mutateDemo((prev) => ({
+        ...prev,
+        anniversaries: [...prev.anniversaries, created].sort((a, b) =>
+          a.anniversary_date.localeCompare(b.anniversary_date),
+        ),
+      }));
+      showToast(`已新增紀念日：${title}`);
+      return;
+    }
+    try {
+      const created = await createRoomAnniversary({
+        roomId: workspace.room?.id ?? null,
+        ownerId: workspace.profile.id,
+        title,
+        anniversaryDate,
+      });
+      setWorkspace((prev) =>
+        prev
+          ? {
+              ...prev,
+              anniversaries: [...prev.anniversaries, created].sort((a, b) =>
+                a.anniversary_date.localeCompare(b.anniversary_date),
+              ),
+            }
+          : prev,
+      );
+      showToast(`已新增紀念日：${title}`);
+    } catch (e) {
+      showToast(`新增紀念日失敗：${String(e)}`);
+    }
+  };
+
+  const handleDeleteAnniversary = async (id: string) => {
     if (isDemo) {
       mutateDemo((prev) => ({
         ...prev,
-        room: prev.room ? { ...prev.room, anniversary_date: date } : null,
+        anniversaries: prev.anniversaries.filter((a) => a.id !== id),
       }));
+      showToast('已移除紀念日');
       return;
     }
-    if (!workspace.room) return;
     setWorkspace((prev) =>
-      prev && prev.room ? { ...prev, room: { ...prev.room, anniversary_date: date } } : prev,
+      prev ? { ...prev, anniversaries: prev.anniversaries.filter((a) => a.id !== id) } : prev,
     );
     try {
-      await updateRoomAnniversary(workspace.room.id, date);
+      await deleteRoomAnniversary(id);
+      showToast('已移除紀念日');
     } catch (e) {
-      showToast(`紀念日儲存失敗：${String(e)}`);
+      showToast(`刪除紀念日失敗：${String(e)}`);
     }
   };
 
@@ -593,12 +775,13 @@ export function App() {
     description: string;
   }) => {
     if (isDemo) {
+      const persistedUrl = await blobToDataUrl(params.blob);
       mutateDemo((prev) => ({
         ...prev,
         profile: { ...prev.profile, character_prompt_desc: params.description },
-        characterSheetSignedUrl: params.previewUrl,
+        characterSheetSignedUrl: persistedUrl,
       }));
-      showToast('單機預覽已暫存角色參考圖；登入並設定 Gemini Key 後將自動生成雙視角設定圖！');
+      showToast('單機預覽已儲存角色參考圖；登入並設定 Gemini Key 後將自動生成雙視角設定圖！');
       return;
     }
     try {
@@ -620,18 +803,20 @@ export function App() {
     }
     setDemoMode(false);
     setWorkspace(null);
+    setActivePage('home');
   };
 
   const handleResetDemo = () => {
     const fresh = createDefaultDemoState();
     saveDemoState(fresh);
     setWorkspace(fresh);
+    setActivePage('home');
     showToast('已重設單機示範資料');
   };
 
   return (
     <div className="app-shell">
-      {activeTab === 'home' && (
+      {activePage === 'home' && (
         <CalendarHomeView
           workspace={workspace}
           isDemoMode={isDemo}
@@ -639,36 +824,59 @@ export function App() {
           onBgColorChange={handleBgColorChange}
           onViewModeChange={handleViewModeChange}
           onPoke={handlePoke}
-          onSaveQuote={handleSaveQuote}
-          onAddTask={handleAddTask}
-          onToggleTask={handleToggleTask}
-          onDeleteTask={handleDeleteTask}
+          onSimulatePartnerPokeBack={isDemo ? handleSimulatePartnerPokeBack : undefined}
+          onAddWin={handleAddWin}
+          onDeleteWin={handleDeleteWin}
           onSaveEntry={handleSaveEntry}
           onSignOut={handleSignOut}
-          onGoToPartnerTab={() => setActiveTab('partner')}
+          onNavigate={(page) => {
+            setActivePage(page);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
         />
       )}
 
-      {activeTab === 'studio' && (
-        <AiStudioView
+      {activePage === 'memoir' && (
+        <MemoirBookView
           workspace={workspace}
           isDemoMode={isDemo}
-          onApproveIllustration={handleApproveIllustration}
+          onBack={() => {
+            setActivePage('home');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onUpdateCoverTitle={async (title) => {
+            await handleUpdateProfile({ memoir_cover_title: title });
+            showToast(`已更新回憶錄封面名稱：${title}`);
+          }}
         />
       )}
 
-      {activeTab === 'doodle' && (
-        <DoodleCheerView workspace={workspace} onSendCheer={handleSendCheer} />
+      {activePage === 'doodle' && (
+        <DoodleCheerView
+          workspace={workspace}
+          onBack={() => {
+            setActivePage('home');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onSendCheer={handleSendCheer}
+        />
       )}
 
-      {activeTab === 'partner' && (
-        <PartnerSettingsView
+      {activePage === 'settings' && (
+        <SettingsView
           workspace={workspace}
           isDemoMode={isDemo}
+          onBack={() => {
+            setActivePage('home');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
+          onLeaveRoom={handleLeaveRoom}
+          onSimulatePartnerJoin={isDemo ? handleSimulatePartnerJoin : undefined}
           onUpdateProfile={handleUpdateProfile}
-          onUpdateAnniversary={handleUpdateAnniversary}
+          onAddAnniversary={handleAddAnniversary}
+          onDeleteAnniversary={handleDeleteAnniversary}
           onGenerateCharacterSheet={handleGenerateCharacterSheet}
           onResetDemo={isDemo ? handleResetDemo : undefined}
           onNotify={showToast}
@@ -680,45 +888,6 @@ export function App() {
           {toast}
         </div>
       )}
-
-      <nav className="bottom-nav" aria-label="主導覽列">
-        <button
-          id="nav-home"
-          type="button"
-          className={`nav-item ${activeTab === 'home' ? 'active' : ''}`}
-          onClick={() => setActiveTab('home')}
-        >
-          <CalendarDays size={20} />
-          <span>今日年曆</span>
-        </button>
-        <button
-          id="nav-studio"
-          type="button"
-          className={`nav-item ${activeTab === 'studio' ? 'active' : ''}`}
-          onClick={() => setActiveTab('studio')}
-        >
-          <Sparkles size={20} />
-          <span>AI 工作室</span>
-        </button>
-        <button
-          id="nav-doodle"
-          type="button"
-          className={`nav-item ${activeTab === 'doodle' ? 'active' : ''}`}
-          onClick={() => setActiveTab('doodle')}
-        >
-          <PenTool size={20} />
-          <span>打氣便利貼</span>
-        </button>
-        <button
-          id="nav-partner"
-          type="button"
-          className={`nav-item ${activeTab === 'partner' ? 'active' : ''}`}
-          onClick={() => setActiveTab('partner')}
-        >
-          <HeartHandshake size={20} />
-          <span>雙人設定</span>
-        </button>
-      </nav>
     </div>
   );
 }

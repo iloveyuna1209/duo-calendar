@@ -8,7 +8,7 @@ import { resolveTheme, selectDailyQuote } from './holidayRuleEngine';
 import { activeMilestone, computeLinkedDays, nextMilestone } from './linkedDaysCalculator';
 import { formatLunarTraditional, solarToLunar, weekdayTraditional } from './lunarCalendar';
 import { removeOuterWhiteBackgroundRgba } from '../renderer/floodFillCutout';
-import type { QuoteEntry, ThemeRuleEntry } from '../models';
+import { resolveEffectiveStatus, type AnniversaryItem, type QuoteEntry, type ThemeRuleEntry } from '../models';
 
 describe('LinkedDaysCalculator', () => {
   it('counts inclusive days with zero interaction requirement', () => {
@@ -51,7 +51,7 @@ describe('ContrastHelper & HolidayRuleEngine', () => {
     expect(dark.inkHex).toBe(LIGHT_INK_HEX);
   });
 
-  it('prioritizes anniversary over public holiday and milestone', () => {
+  it('supports multiple custom anniversaries and prioritizes them over public holidays', () => {
     const catalog: ThemeRuleEntry[] = [
       {
         id: 'holiday_christmas',
@@ -71,13 +71,39 @@ describe('ContrastHelper & HolidayRuleEngine', () => {
       },
     ];
 
+    const anniversaries: AnniversaryItem[] = [
+      {
+        id: 'a1',
+        room_id: 'r1',
+        owner_id: 'u1',
+        title: '交往紀念日',
+        anniversary_date: '2024-05-20',
+      },
+      {
+        id: 'a2',
+        room_id: 'r1',
+        owner_id: 'u1',
+        title: '第一次去東京',
+        anniversary_date: '2024-12-25',
+      },
+    ];
+
     const onAnniv = resolveTheme({
       date: new Date(2026, 11, 25),
       catalog,
-      pairAnniversary: new Date(2024, 11, 25),
+      anniversaries,
       linkedDays: 100,
     });
     expect(onAnniv.id).toBe('pair_anniversary');
+    expect(onAnniv.name).toBe('第一次去東京 · 2週年');
+
+    const onMay20 = resolveTheme({
+      date: new Date(2026, 4, 20),
+      catalog,
+      anniversaries,
+    });
+    expect(onMay20.id).toBe('pair_anniversary');
+    expect(onMay20.name).toBe('交往紀念日 · 2週年');
 
     const onXmasOnly = resolveTheme({
       date: new Date(2026, 11, 25),
@@ -87,7 +113,7 @@ describe('ContrastHelper & HolidayRuleEngine', () => {
     expect(onXmasOnly.id).toBe('holiday_christmas');
   });
 
-  it('picks seasonal quote on holidays and respects style otherwise', () => {
+  it('picks deterministic random daily quote from full pool and seasonal quote on holidays', () => {
     const quotes: QuoteEntry[] = [
       { category: 'motivation_warm', text: '暖心句', holiday_tag: null, weight: 10 },
       { category: 'pun', text: '諧音句', holiday_tag: null, weight: 10 },
@@ -97,18 +123,25 @@ describe('ContrastHelper & HolidayRuleEngine', () => {
       selectDailyQuote({
         dateIso: '2026-12-25',
         quotes,
-        style: 'motivation_warm',
         holidayTag: 'christmas',
+        scopeSeed: 'room-1',
       }).text,
     ).toBe('聖誕快樂！');
-    expect(
-      selectDailyQuote({
-        dateIso: '2026-12-29',
-        quotes,
-        style: 'pun',
-        holidayTag: null,
-      }).text,
-    ).toBe('諧音句');
+
+    const pickA = selectDailyQuote({
+      dateIso: '2026-12-29',
+      quotes,
+      holidayTag: null,
+      scopeSeed: 'room-1',
+    });
+    const pickB = selectDailyQuote({
+      dateIso: '2026-12-29',
+      quotes,
+      holidayTag: null,
+      scopeSeed: 'room-1',
+    });
+    expect(pickA.text).toBe(pickB.text);
+    expect(['暖心句', '諧音句']).toContain(pickA.text);
   });
 });
 
@@ -117,14 +150,12 @@ describe('FloodFillCutout', () => {
     const w = 60;
     const h = 60;
     const data = new Uint8ClampedArray(w * h * 4);
-    // Fill solid white
     for (let i = 0; i < data.length; i += 4) {
       data[i] = 255;
       data[i + 1] = 255;
       data[i + 2] = 255;
       data[i + 3] = 255;
     }
-    // Draw a closed black outline box (18..42) keeping center (21..39) pure white
     for (let y = 18; y <= 42; y += 1) {
       for (let x = 18; x <= 42; x += 1) {
         const isBorder = x <= 20 || x >= 40 || y <= 20 || y >= 40;
@@ -143,13 +174,36 @@ describe('FloodFillCutout', () => {
       { cropPadding: 4 },
     );
 
-    // Exterior corner must be transparent
     expect(out.data[3]).toBe(0);
-    // Center of enclosed white mascot body MUST remain fully opaque white!
     const cx = Math.floor(out.width / 2);
     const cy = Math.floor(out.height / 2);
     const centerIdx = (cy * out.width + cx) * 4;
     expect(out.data[centerIdx + 3]).toBe(255);
     expect(out.data[centerIdx]).toBe(255);
+  });
+});
+
+describe('StatusExpiry', () => {
+  it('reverts expired temporary statuses back to free', () => {
+    const now = Date.parse('2026-12-30T10:00:00Z');
+    const expired = resolveEffectiveStatus(
+      {
+        current_status: 'custom',
+        status_label: '買珍奶中',
+        status_expires_at: '2026-12-30T09:59:59Z',
+      },
+      now,
+    );
+    expect(expired).toEqual({ code: 'free', label: '有空', isExpired: true });
+
+    const active = resolveEffectiveStatus(
+      {
+        current_status: 'custom',
+        status_label: '買珍奶中',
+        status_expires_at: '2026-12-30T11:30:00Z',
+      },
+      now,
+    );
+    expect(active).toEqual({ code: 'custom', label: '買珍奶中', isExpired: false });
   });
 });

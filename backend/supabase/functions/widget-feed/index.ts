@@ -157,13 +157,15 @@ Deno.serve(async (req) => {
       status: string;
     } | null;
 
-    let partner: {
+    type PartnerSummary = {
       id: string;
       display_name: string;
       current_status: string;
       status_label: string | null;
       status_expires_at: string | null;
-    } | null = null;
+    };
+
+    let partner: PartnerSummary | null = null;
 
     if (room?.id) {
       const { data: members } = await supabase
@@ -173,7 +175,7 @@ Deno.serve(async (req) => {
 
       const other = members?.find((m) => m.user_id !== me.id);
       if (other?.profiles) {
-        partner = other.profiles as unknown as typeof partner;
+        partner = other.profiles as unknown as PartnerSummary;
       }
     }
 

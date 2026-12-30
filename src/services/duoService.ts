@@ -1,15 +1,15 @@
 import type {
+  AnniversaryItem,
   DailyEntry,
   DailyIllustration,
   DailyTask,
+  DayMemoirRecord,
   InteractionItem,
   MoodCode,
-  QuoteStyle,
   RoomInfo,
   UserProfile,
   UserStatusCode,
   ViewMode,
-  VisibilityMode,
 } from '../core/models';
 import { formatLocalIsoDate } from '../core/models';
 import { supabase } from './supabaseClient';
@@ -18,22 +18,278 @@ export interface DuoWorkspaceState {
   profile: UserProfile;
   partner: UserProfile | null;
   room: RoomInfo | null;
-  illustration: DailyIllustration | null;
+  anniversaries: AnniversaryItem[];
+  myIllustration: DailyIllustration | null;
+  partnerIllustration: DailyIllustration | null;
   interactions: InteractionItem[];
+  latestPoke: InteractionItem | null;
   tasks: DailyTask[];
   partnerTasks: DailyTask[];
   entry: DailyEntry | null;
   partnerEntry: DailyEntry | null;
   characterSheetSignedUrl: string | null;
   partnerCharacterSheetSignedUrl: string | null;
+  demoHistory?: Record<string, DayMemoirRecord>;
 }
 
-const DEMO_STORAGE_KEY = 'duocalendar_demo_state_v1';
+const DEMO_STORAGE_KEY = 'duocalendar_demo_state_v5';
+
+export function createDemoPartnerBundle(todayIso = formatLocalIsoDate()): {
+  partner: UserProfile;
+  partnerIllustration: DailyIllustration;
+  partnerTasks: DailyTask[];
+  partnerEntry: DailyEntry;
+  welcomeCheer: InteractionItem;
+} {
+  return {
+    partner: {
+      id: 'demo-partner',
+      display_name: '兔兔',
+      timezone: 'Asia/Taipei',
+      birthday: null,
+      raw_cutout_url: null,
+      character_sheet_url: null,
+      character_prompt_desc: '軟綿綿垂耳白兔',
+      current_status: 'studying',
+      status_label: '專注中',
+      status_expires_at: new Date(Date.now() + 90 * 60_000).toISOString(),
+      widget_theme_id: 'default_paper',
+      custom_bg_hex: '#FFF5E8',
+      app_bg_hex: '#F6F3EC',
+      memoir_cover_title: null,
+      onboarding_completed: true,
+      latest_quote_text: null,
+      show_lunar: true,
+      widget_view_mode: 'dual',
+    },
+    partnerIllustration: {
+      id: `demo-illus-partner-${todayIso}`,
+      room_id: null,
+      owner_id: 'demo-partner',
+      entry_date: todayIso,
+      illustration_variant: 'solo',
+      quote_text_snapshot: '把心放輕一點，好運才擠得進來。',
+      holiday_tag: null,
+      prompt_script: 'Solo cozy white rabbit reading a mini notebook with a floating sage leaf.',
+      raw_image_url: null,
+      processed_png_url: '/images/demo-rabbit.svg',
+      signed_image_url: '/images/demo-rabbit.svg',
+      status: 'approved',
+      reroll_count: 0,
+      model_used: 'auto-scheduled-solo',
+    },
+    partnerTasks: [
+      {
+        id: 'demo-ptask-1',
+        user_id: 'demo-partner',
+        entry_date: todayIso,
+        title: '整理完今天的專案簡報',
+        is_done: true,
+        is_pinned_widget: true,
+        visibility: 'pair',
+        sort_order: 0,
+      },
+    ],
+    partnerEntry: {
+      id: 'demo-entry-partner',
+      user_id: 'demo-partner',
+      entry_date: todayIso,
+      mood: 'calm',
+      reflection: '泡了一杯熱可可，慢慢把手邊的事情收尾中。',
+      reflection_visibility: 'pair',
+    },
+    welcomeCheer: {
+      id: `demo-cheer-${Date.now()}`,
+      room_id: 'demo-room',
+      sender_id: 'demo-partner',
+      receiver_id: 'demo-me',
+      entry_date: todayIso,
+      kind: 'cheer_text',
+      content: '今天也要記得多喝溫水，下班一起吃熱騰騰的晚餐！',
+      asset_url: null,
+      created_at: new Date(Date.now() - 45 * 60_000).toISOString(),
+    },
+  };
+}
+
+function buildDemoHistory(today: Date): Record<string, DayMemoirRecord> {
+  const records: Record<string, DayMemoirRecord> = {};
+  const makeDateIso = (offsetDays: number) => {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offsetDays);
+    return formatLocalIsoDate(d);
+  };
+
+  const sampleDays: Array<{
+    offset: number;
+    myQuote: string;
+    partnerQuote: string;
+    myWins: string[];
+    partnerWins: string[];
+    myMood: MoodCode;
+    myText: string;
+    partnerMood: MoodCode;
+    partnerText: string;
+    cheer?: string;
+  }> = [
+    {
+      offset: -1,
+      myQuote: '把心放輕一點，好運才擠得進來。',
+      partnerQuote: '不必急著發光，安靜長大就很迷人。',
+      myWins: ['準時收工沒有加班', '睡前拉筋 15 分鐘'],
+      partnerWins: ['自己煮了番茄滑蛋麵'],
+      myMood: 'calm',
+      myText: '晚上微風很舒服，散步聊了好久。',
+      partnerMood: 'happy',
+      partnerText: '今天煮的麵意外超成功！',
+      cheer: '昨天辛苦了，今天也要順順利利。',
+    },
+    {
+      offset: -3,
+      myQuote: '不必等大事發生，今天的一口熱茶就值得慶祝。',
+      partnerQuote: '今天的雲形狀剛好，適合把煩惱放一邊。',
+      myWins: ['把拖延一週的信件回完了', '喝滿 2000ml 水'],
+      partnerWins: ['早起去公園慢跑 3 公里', '整理好書桌'],
+      myMood: 'excited',
+      myText: '終於解決卡關的案子，心情超輕盈！',
+      partnerMood: 'warm',
+      partnerText: '買到剛出爐的可頌當早餐。',
+    },
+    {
+      offset: -6,
+      myQuote: '微風會把疲憊吹散，留下剛剛好的溫柔。',
+      partnerQuote: '小步前進也是一種很棒的節奏。',
+      myWins: ['看完半本想讀很久的書'],
+      partnerWins: ['挑好週末出遊的咖啡廳清單'],
+      myMood: 'tired',
+      myText: '雖然有點累，但靜靜看書很療癒。',
+      partnerMood: 'warm',
+      partnerText: '週末一起去吃肉桂捲吧。',
+      cheer: '累了就早點靠過來休息一下！',
+    },
+    {
+      offset: -14,
+      myQuote: '有你在的日子，連陰天都像套了暖色濾鏡。',
+      partnerQuote: '雨天配熱可可，是今天最剛好的搭配。',
+      myWins: ['一起逛完手作市集'],
+      partnerWins: ['拍到一張超喜歡的底片照'],
+      myMood: 'happy',
+      myText: '下雨天在騎樓喝熱可可也是很棒的約會。',
+      partnerMood: 'happy',
+      partnerText: '下次還要再去同一家小店。',
+    },
+    {
+      offset: -32,
+      myQuote: '今天的你已經很努力了，記得拍拍自己。',
+      partnerQuote: '把喜歡的事放進日常，每一天都會發亮。',
+      myWins: ['第一次嘗試手沖耶加雪菲'],
+      partnerWins: ['完成每週讀書筆記'],
+      myMood: 'warm',
+      myText: '上個月的今天竟然已經這麼遠了，時間過好快。',
+      partnerMood: 'calm',
+      partnerText: '手沖咖啡香氣滿屋子。',
+    },
+  ];
+
+  for (const s of sampleDays) {
+    const iso = makeDateIso(s.offset);
+    records[iso] = {
+      dateIso: iso,
+      myIllustration: {
+        id: `demo-hist-my-${iso}`,
+        room_id: null,
+        owner_id: 'demo-me',
+        entry_date: iso,
+        illustration_variant: 'solo',
+        quote_text_snapshot: s.myQuote,
+        holiday_tag: null,
+        prompt_script: null,
+        raw_image_url: null,
+        processed_png_url: '/images/demo-bear.svg',
+        signed_image_url: '/images/demo-bear.svg',
+        status: 'approved',
+        reroll_count: 0,
+        model_used: 'auto-scheduled-solo',
+      },
+      partnerIllustration: {
+        id: `demo-hist-pt-${iso}`,
+        room_id: null,
+        owner_id: 'demo-partner',
+        entry_date: iso,
+        illustration_variant: 'solo',
+        quote_text_snapshot: s.partnerQuote,
+        holiday_tag: null,
+        prompt_script: null,
+        raw_image_url: null,
+        processed_png_url: '/images/demo-rabbit.svg',
+        signed_image_url: '/images/demo-rabbit.svg',
+        status: 'approved',
+        reroll_count: 0,
+        model_used: 'auto-scheduled-solo',
+      },
+      myWins: s.myWins.map((title, idx) => ({
+        id: `hist-my-${iso}-${idx}`,
+        user_id: 'demo-me',
+        entry_date: iso,
+        title,
+        is_done: true,
+        is_pinned_widget: true,
+        visibility: 'pair',
+        sort_order: idx,
+      })),
+      partnerWins: s.partnerWins.map((title, idx) => ({
+        id: `hist-pt-${iso}-${idx}`,
+        user_id: 'demo-partner',
+        entry_date: iso,
+        title,
+        is_done: true,
+        is_pinned_widget: true,
+        visibility: 'pair',
+        sort_order: idx,
+      })),
+      myEntry: {
+        id: `hist-me-entry-${iso}`,
+        user_id: 'demo-me',
+        entry_date: iso,
+        mood: s.myMood,
+        reflection: s.myText,
+        reflection_visibility: 'pair',
+      },
+      partnerEntry: {
+        id: `hist-pt-entry-${iso}`,
+        user_id: 'demo-partner',
+        entry_date: iso,
+        mood: s.partnerMood,
+        reflection: s.partnerText,
+        reflection_visibility: 'pair',
+      },
+      interactions: s.cheer
+        ? [
+            {
+              id: `hist-cheer-${iso}`,
+              room_id: 'demo-room',
+              sender_id: 'demo-partner',
+              receiver_id: 'demo-me',
+              entry_date: iso,
+              kind: 'cheer_text',
+              content: s.cheer,
+              asset_url: null,
+              created_at: `${iso}T13:20:00.000Z`,
+            },
+          ]
+        : [],
+    };
+  }
+
+  return records;
+}
 
 export function createDefaultDemoState(): DuoWorkspaceState {
-  const today = formatLocalIsoDate();
-  const linkedSinceDate = new Date();
+  const now = new Date();
+  const today = formatLocalIsoDate(now);
+  const linkedSinceDate = new Date(now);
   linkedSinceDate.setDate(linkedSinceDate.getDate() - 41);
+
+  const partnerBundle = createDemoPartnerBundle(today);
 
   return {
     profile: {
@@ -41,7 +297,6 @@ export function createDefaultDemoState(): DuoWorkspaceState {
       display_name: '小熊',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Taipei',
       birthday: null,
-      quote_style: 'motivation_warm',
       raw_cutout_url: null,
       character_sheet_url: null,
       character_prompt_desc: '戴著條紋圍巾的圓圓小白熊',
@@ -50,65 +305,58 @@ export function createDefaultDemoState(): DuoWorkspaceState {
       status_expires_at: null,
       widget_theme_id: 'default_paper',
       custom_bg_hex: '#FDFCF9',
+      app_bg_hex: '#F6F3EC',
+      memoir_cover_title: '小熊與兔兔的日常小誌',
+      onboarding_completed: false,
       latest_quote_text: null,
       show_lunar: true,
       widget_view_mode: 'dual',
     },
-    partner: {
-      id: 'demo-partner',
-      display_name: '兔兔',
-      timezone: 'Asia/Taipei',
-      birthday: null,
-      quote_style: 'motivation_warm',
-      raw_cutout_url: null,
-      character_sheet_url: null,
-      character_prompt_desc: '軟綿綿垂耳白兔',
-      current_status: 'studying',
-      status_label: '專注中',
-      status_expires_at: new Date(Date.now() + 90 * 60_000).toISOString(),
-      widget_theme_id: 'default_paper',
-      custom_bg_hex: '#FDFCF9',
-      latest_quote_text: null,
-      show_lunar: true,
-      widget_view_mode: 'dual',
-    },
+    partner: partnerBundle.partner,
     room: {
       id: 'demo-room',
       invite_code: 'DUO826',
       max_members: 2,
       anchor_timezone: 'Asia/Taipei',
       linked_since_date: formatLocalIsoDate(linkedSinceDate),
-      anniversary_date: null,
+      anniversary_date: '2025-05-20',
       status: 'active',
     },
-    illustration: {
-      id: 'demo-illus',
-      room_id: 'demo-room',
-      owner_id: 'demo-me',
-      entry_date: today,
-      quote_text_snapshot: '慢慢來也沒關係，每一步都在算數。',
-      holiday_tag: null,
-      prompt_script: 'Two cozy doodle mascots sharing a warm mug at a curved wooden desk.',
-      raw_image_url: null,
-      processed_png_url: '/images/default-vignette.png',
-      signed_image_url: '/images/default-vignette.png',
-      status: 'approved',
-      reroll_count: 0,
-      model_used: 'default-handdrawn',
-    },
-    interactions: [
+    anniversaries: [
       {
-        id: 'demo-cheer-1',
+        id: 'demo-anniv-1',
         room_id: 'demo-room',
-        sender_id: 'demo-partner',
-        receiver_id: 'demo-me',
-        entry_date: today,
-        kind: 'cheer_text',
-        content: '今天也要記得多喝溫水，下班一起吃熱騰騰的晚餐！',
-        asset_url: null,
-        created_at: new Date(Date.now() - 45 * 60_000).toISOString(),
+        owner_id: 'demo-me',
+        title: '交往紀念日',
+        anniversary_date: '2025-05-20',
+      },
+      {
+        id: 'demo-anniv-2',
+        room_id: 'demo-room',
+        owner_id: 'demo-me',
+        title: '第一次一起旅行',
+        anniversary_date: '2025-10-12',
       },
     ],
+    myIllustration: {
+      id: 'demo-illus-me',
+      room_id: null,
+      owner_id: 'demo-me',
+      entry_date: today,
+      illustration_variant: 'solo',
+      quote_text_snapshot: '慢慢來也沒關係，每一步都在算數。',
+      holiday_tag: null,
+      prompt_script: 'Solo cozy bear mascot sipping warm tea with a striped scarf.',
+      raw_image_url: null,
+      processed_png_url: '/images/demo-bear.svg',
+      signed_image_url: '/images/demo-bear.svg',
+      status: 'approved',
+      reroll_count: 0,
+      model_used: 'auto-scheduled-solo',
+    },
+    partnerIllustration: partnerBundle.partnerIllustration,
+    interactions: [partnerBundle.welcomeCheer],
+    latestPoke: null,
     tasks: [
       {
         id: 'demo-task-1',
@@ -124,25 +372,14 @@ export function createDefaultDemoState(): DuoWorkspaceState {
         id: 'demo-task-2',
         user_id: 'demo-me',
         entry_date: today,
-        title: '晚上一起散步 20 分鐘',
-        is_done: false,
+        title: '提早 10 分鐘出門沒有趕車',
+        is_done: true,
         is_pinned_widget: true,
         visibility: 'pair',
         sort_order: 1,
       },
     ],
-    partnerTasks: [
-      {
-        id: 'demo-ptask-1',
-        user_id: 'demo-partner',
-        entry_date: today,
-        title: '整理今天的待辦簡報',
-        is_done: true,
-        is_pinned_widget: true,
-        visibility: 'pair',
-        sort_order: 0,
-      },
-    ],
+    partnerTasks: partnerBundle.partnerTasks,
     entry: {
       id: 'demo-entry-me',
       user_id: 'demo-me',
@@ -151,16 +388,10 @@ export function createDefaultDemoState(): DuoWorkspaceState {
       reflection: '今天陽光剛剛好，感覺是很舒服的一天。',
       reflection_visibility: 'pair',
     },
-    partnerEntry: {
-      id: 'demo-entry-partner',
-      user_id: 'demo-partner',
-      entry_date: today,
-      mood: 'calm',
-      reflection: '泡了一杯熱可可，慢慢把手邊的事情收尾中。',
-      reflection_visibility: 'pair',
-    },
+    partnerEntry: partnerBundle.partnerEntry,
     characterSheetSignedUrl: null,
     partnerCharacterSheetSignedUrl: null,
+    demoHistory: buildDemoHistory(now),
   };
 }
 
@@ -168,9 +399,24 @@ export function loadDemoState(): DuoWorkspaceState {
   try {
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
     if (!raw) return createDefaultDemoState();
-    const parsed = JSON.parse(raw) as DuoWorkspaceState;
+    const parsed = JSON.parse(raw) as Partial<DuoWorkspaceState>;
     if (!parsed?.profile?.id) return createDefaultDemoState();
-    return parsed;
+    const defaults = createDefaultDemoState();
+    return {
+      ...defaults,
+      ...parsed,
+      profile: {
+        ...defaults.profile,
+        ...parsed.profile,
+      },
+      partner: parsed.partner === undefined ? defaults.partner : parsed.partner,
+      room: parsed.room === undefined ? defaults.room : parsed.room,
+      anniversaries: Array.isArray(parsed.anniversaries) ? parsed.anniversaries : [],
+      // Drop dead blob: URLs that cannot survive page reload
+      characterSheetSignedUrl: parsed.characterSheetSignedUrl?.startsWith('blob:')
+        ? null
+        : (parsed.characterSheetSignedUrl ?? null),
+    };
   } catch {
     return createDefaultDemoState();
   }
@@ -194,6 +440,15 @@ async function createSignedUrlSafe(
   }
   const { data } = await supabase.storage.from(bucket).createSignedUrl(path, 3600);
   return data?.signedUrl ?? null;
+}
+
+async function hydrateIllustration(
+  row: DailyIllustration | null | undefined,
+): Promise<DailyIllustration | null> {
+  if (!row) return null;
+  const displayPath = row.processed_png_url ?? row.raw_image_url;
+  const signedUrl = await createSignedUrlSafe('illustrations', displayPath);
+  return { ...row, signed_image_url: signedUrl };
 }
 
 export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspaceState> {
@@ -229,7 +484,12 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
     profileData = created;
   }
 
-  const profile = profileData as UserProfile;
+  const profile: UserProfile = {
+    app_bg_hex: '#F6F3EC',
+    memoir_cover_title: null,
+    onboarding_completed: true,
+    ...(profileData as Partial<UserProfile>),
+  } as UserProfile;
 
   // 2. Find active or waiting room membership
   const { data: memberships } = await supabase
@@ -265,35 +525,70 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
     }
   }
 
-  // 4. Load today's illustration (room-shared or solo)
-  let illusQuery = supabase
+  // 4. Load multiple custom anniversaries
+  let anniversaries: AnniversaryItem[] = [];
+  const { data: annivRows, error: annivErr } = await supabase
+    .from('room_anniversaries')
+    .select('*')
+    .order('anniversary_date', { ascending: true });
+
+  if (!annivErr && annivRows) {
+    anniversaries = annivRows as AnniversaryItem[];
+  } else if (room?.anniversary_date) {
+    anniversaries = [
+      {
+        id: 'legacy-room-anniv',
+        room_id: room.id,
+        owner_id: userId,
+        title: '專屬紀念日',
+        anniversary_date: room.anniversary_date,
+      },
+    ];
+  }
+
+  // 5. Load today's independent solo illustrations (mine + partner's)
+  const { data: illusRows } = await supabase
     .from('daily_illustrations')
     .select('*')
     .eq('entry_date', today);
 
-  illusQuery = room
-    ? illusQuery.eq('room_id', room.id)
-    : illusQuery.is('room_id', null).eq('owner_id', userId);
+  const allIllus = (illusRows ?? []) as DailyIllustration[];
+  const myIllusRow =
+    allIllus.find((i) => i.owner_id === userId && i.illustration_variant === 'solo') ??
+    allIllus.find((i) => i.owner_id === userId) ??
+    null;
+  const partnerIllusRow = partner
+    ? allIllus.find((i) => i.owner_id === partner.id && i.illustration_variant === 'solo') ??
+      allIllus.find((i) => i.owner_id === partner.id) ??
+      null
+    : null;
 
-  const { data: illusRow } = await illusQuery.maybeSingle();
-  let illustration: DailyIllustration | null = null;
-  if (illusRow) {
-    const typed = illusRow as DailyIllustration;
-    const displayPath = typed.processed_png_url ?? typed.raw_image_url;
-    const signedUrl = await createSignedUrlSafe('illustrations', displayPath);
-    illustration = { ...typed, signed_image_url: signedUrl };
-  }
+  const [myIllustration, partnerIllustration] = await Promise.all([
+    hydrateIllustration(myIllusRow),
+    hydrateIllustration(partnerIllusRow),
+  ]);
 
-  // 5. Load today's interactions for room
+  // 6. Load today's interactions & latest poke across the room (for turn-taking poke rule)
   let interactions: InteractionItem[] = [];
+  let latestPoke: InteractionItem | null = null;
   if (room) {
-    const { data: intRows } = await supabase
-      .from('interactions')
-      .select('*')
-      .eq('room_id', room.id)
-      .eq('entry_date', today)
-      .order('created_at', { ascending: false })
-      .limit(40);
+    const [{ data: intRows }, { data: lastPokeRow }] = await Promise.all([
+      supabase
+        .from('interactions')
+        .select('*')
+        .eq('room_id', room.id)
+        .eq('entry_date', today)
+        .order('created_at', { ascending: false })
+        .limit(40),
+      supabase
+        .from('interactions')
+        .select('*')
+        .eq('room_id', room.id)
+        .eq('kind', 'poke')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
 
     interactions = await Promise.all(
       ((intRows ?? []) as InteractionItem[]).map(async (item) => {
@@ -304,9 +599,10 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
         return item;
       }),
     );
+    latestPoke = (lastPokeRow as InteractionItem | null) ?? null;
   }
 
-  // 6. Load today's tasks (mine + partner's shared tasks via RLS)
+  // 7. Load today's shared wins (daily_tasks)
   const { data: taskRows } = await supabase
     .from('daily_tasks')
     .select('*')
@@ -316,9 +612,9 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
 
   const allTasks = (taskRows ?? []) as DailyTask[];
   const tasks = allTasks.filter((t) => t.user_id === userId);
-  const partnerTasks = allTasks.filter((t) => t.user_id !== userId);
+  const partnerTasks = partner ? allTasks.filter((t) => t.user_id === partner.id) : [];
 
-  // 7. Load today's mood & reflection entries
+  // 8. Load today's mood & reflection entries
   const { data: entryRows } = await supabase
     .from('daily_entries')
     .select('*')
@@ -326,9 +622,11 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
 
   const allEntries = (entryRows ?? []) as DailyEntry[];
   const entry = allEntries.find((e) => e.user_id === userId) ?? null;
-  const partnerEntry = allEntries.find((e) => e.user_id !== userId) ?? null;
+  const partnerEntry = partner
+    ? allEntries.find((e) => e.user_id === partner.id) ?? null
+    : null;
 
-  // 8. Signed URLs for character sheets
+  // 9. Signed URLs for character sheets
   const [characterSheetSignedUrl, partnerCharacterSheetSignedUrl] = await Promise.all([
     createSignedUrlSafe('avatars', profile.character_sheet_url ?? profile.raw_cutout_url),
     createSignedUrlSafe('avatars', partner?.character_sheet_url ?? partner?.raw_cutout_url),
@@ -338,8 +636,11 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
     profile,
     partner,
     room,
-    illustration,
+    anniversaries,
+    myIllustration,
+    partnerIllustration,
     interactions,
+    latestPoke,
     tasks,
     partnerTasks,
     entry,
@@ -349,13 +650,110 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
   };
 }
 
+export async function fetchMonthMemoirRecords(params: {
+  userId: string;
+  partnerId: string | null;
+  roomId: string | null;
+  year: number;
+  month: number; // 1-12
+}): Promise<Record<string, DayMemoirRecord>> {
+  if (!supabase) return {};
+  const { userId, partnerId, roomId, year, month } = params;
+  const startIso = `${year}-${String(month).padStart(2, '0')}-01`;
+  const lastDay = new Date(year, month, 0).getDate();
+  const endIso = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+
+  const [illusRes, tasksRes, entriesRes, intRes] = await Promise.all([
+    supabase
+      .from('daily_illustrations')
+      .select('*')
+      .gte('entry_date', startIso)
+      .lte('entry_date', endIso),
+    supabase
+      .from('daily_tasks')
+      .select('*')
+      .gte('entry_date', startIso)
+      .lte('entry_date', endIso)
+      .order('sort_order', { ascending: true }),
+    supabase
+      .from('daily_entries')
+      .select('*')
+      .gte('entry_date', startIso)
+      .lte('entry_date', endIso),
+    roomId
+      ? supabase
+          .from('interactions')
+          .select('*')
+          .eq('room_id', roomId)
+          .gte('entry_date', startIso)
+          .lte('entry_date', endIso)
+          .order('created_at', { ascending: false })
+      : Promise.resolve({ data: [] }),
+  ]);
+
+  const map: Record<string, DayMemoirRecord> = {};
+  const ensure = (dateIso: string): DayMemoirRecord => {
+    if (!map[dateIso]) {
+      map[dateIso] = {
+        dateIso,
+        myIllustration: null,
+        partnerIllustration: null,
+        myWins: [],
+        partnerWins: [],
+        myEntry: null,
+        partnerEntry: null,
+        interactions: [],
+      };
+    }
+    return map[dateIso];
+  };
+
+  for (const rawIllus of (illusRes.data ?? []) as DailyIllustration[]) {
+    const hydrated = await hydrateIllustration(rawIllus);
+    if (!hydrated) continue;
+    const rec = ensure(hydrated.entry_date);
+    if (hydrated.owner_id === userId) {
+      rec.myIllustration = hydrated;
+    } else if (partnerId && hydrated.owner_id === partnerId) {
+      rec.partnerIllustration = hydrated;
+    }
+  }
+
+  for (const t of (tasksRes.data ?? []) as DailyTask[]) {
+    const rec = ensure(t.entry_date);
+    if (t.user_id === userId) rec.myWins.push(t);
+    else if (partnerId && t.user_id === partnerId) rec.partnerWins.push(t);
+  }
+
+  for (const e of (entriesRes.data ?? []) as DailyEntry[]) {
+    const rec = ensure(e.entry_date);
+    if (e.user_id === userId) rec.myEntry = e;
+    else if (partnerId && e.user_id === partnerId) rec.partnerEntry = e;
+  }
+
+  for (const item of (intRes.data ?? []) as InteractionItem[]) {
+    const rec = ensure(item.entry_date);
+    if (item.kind === 'cheer_doodle' && item.asset_url) {
+      const signed = await createSignedUrlSafe('doodles', item.asset_url);
+      rec.interactions.push({ ...item, signed_asset_url: signed });
+    } else {
+      rec.interactions.push(item);
+    }
+  }
+
+  return map;
+}
+
 export async function updateProfileFields(
   userId: string,
   fields: Partial<{
     display_name: string;
     birthday: string | null;
-    quote_style: QuoteStyle;
     custom_bg_hex: string | null;
+    app_bg_hex: string | null;
+    memoir_cover_title: string | null;
+    onboarding_completed: boolean;
+    character_prompt_desc: string | null;
     latest_quote_text: string | null;
     show_lunar: boolean;
     widget_view_mode: ViewMode;
@@ -382,122 +780,57 @@ export async function invokeRecordAction(payload: {
   processed_png_url?: string;
 }): Promise<void> {
   if (!supabase) return;
-  const { error } = await supabase.functions.invoke('record-action', { body: payload });
+  const { data, error } = await supabase.functions.invoke('record-action', { body: payload });
   if (error) throw new Error(error.message);
+  if (data?.error) throw new Error(String(data.error));
 }
 
 export async function invokePairRoom(
-  action: 'create' | 'join',
-  inviteCode?: string,
-): Promise<RoomInfo> {
+  action: 'create' | 'join' | 'leave',
+  options?: { inviteCode?: string; roomId?: string | null },
+): Promise<RoomInfo | null> {
   if (!supabase) throw new Error('請先設定 Supabase 環境變數');
   const { data, error } = await supabase.functions.invoke('pair-join', {
     body: {
       action,
-      invite_code: inviteCode,
+      invite_code: options?.inviteCode,
+      room_id: options?.roomId,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Taipei',
     },
   });
   if (error) throw new Error(error.message);
   if (data?.error) throw new Error(String(data.error));
-  return data.room as RoomInfo;
+  return (data?.room as RoomInfo | undefined) ?? null;
 }
 
-export async function updateRoomAnniversary(roomId: string, anniversaryDate: string | null): Promise<void> {
+export async function createRoomAnniversary(params: {
+  roomId: string | null;
+  ownerId: string;
+  title: string;
+  anniversaryDate: string;
+}): Promise<AnniversaryItem> {
+  if (!supabase) throw new Error('Supabase 未設定');
+  const { data, error } = await supabase
+    .from('room_anniversaries')
+    .insert({
+      room_id: params.roomId,
+      owner_id: params.ownerId,
+      title: params.title.trim(),
+      anniversary_date: params.anniversaryDate,
+    })
+    .select('*')
+    .single();
+  if (error) throw new Error(error.message);
+  return data as AnniversaryItem;
+}
+
+export async function deleteRoomAnniversary(anniversaryId: string): Promise<void> {
   if (!supabase) return;
   const { error } = await supabase
-    .from('rooms')
-    .update({ anniversary_date: anniversaryDate })
-    .eq('id', roomId);
+    .from('room_anniversaries')
+    .delete()
+    .eq('id', anniversaryId);
   if (error) throw new Error(error.message);
-}
-
-export async function invokeGenerateDailyScene(params: {
-  entry_date: string;
-  quote_text: string;
-  holiday_tag?: string | null;
-  room_id?: string | null;
-  is_reroll?: boolean;
-}): Promise<{
-  id: string;
-  raw_image_path: string;
-  signed_url: string | null;
-  prompt_script: string;
-  reroll_count: number;
-  rerolls_remaining: number;
-  model_used: string;
-}> {
-  if (!supabase) throw new Error('請先登入並設定 Supabase 與 GEMINI_API_KEY');
-  const { data, error } = await supabase.functions.invoke('generate-daily-scene', {
-    body: params,
-  });
-  if (error) throw new Error(error.message);
-  if (data?.error) throw new Error(String(data.error));
-  return data;
-}
-
-export async function uploadApprovedIllustration(params: {
-  userId: string;
-  roomId: string | null;
-  entryDate: string;
-  blob: Blob;
-  illustrationId?: string;
-  quoteText: string;
-  holidayTag?: string | null;
-}): Promise<string> {
-  if (!supabase) throw new Error('Supabase 未設定');
-  const scopeDir = params.roomId ? `rooms/${params.roomId}` : `solo/${params.userId}`;
-  const path = `${scopeDir}/${params.entryDate}_processed_${Date.now()}.png`;
-
-  const { error: upErr } = await supabase.storage
-    .from('illustrations')
-    .upload(path, params.blob, { contentType: 'image/png', upsert: true });
-  if (upErr) throw new Error(upErr.message);
-
-  if (params.illustrationId) {
-    await invokeRecordAction({
-      action: 'approve_illustration',
-      room_id: params.roomId,
-      entry_date: params.entryDate,
-      illustration_id: params.illustrationId,
-      processed_png_url: path,
-    });
-  } else {
-    // Allow users to approve locally uploaded hand-drawn artwork directly as today's illustration
-    let existingQuery = supabase
-      .from('daily_illustrations')
-      .select('id')
-      .eq('entry_date', params.entryDate);
-    existingQuery = params.roomId
-      ? existingQuery.eq('room_id', params.roomId)
-      : existingQuery.is('room_id', null).eq('owner_id', params.userId);
-    const { data: existing } = await existingQuery.maybeSingle();
-
-    if (existing?.id) {
-      await supabase
-        .from('daily_illustrations')
-        .update({
-          processed_png_url: path,
-          quote_text_snapshot: params.quoteText,
-          holiday_tag: params.holidayTag ?? null,
-          status: 'approved',
-        })
-        .eq('id', existing.id);
-    } else {
-      await supabase.from('daily_illustrations').insert({
-        room_id: params.roomId,
-        owner_id: params.userId,
-        entry_date: params.entryDate,
-        quote_text_snapshot: params.quoteText,
-        holiday_tag: params.holidayTag ?? null,
-        processed_png_url: path,
-        status: 'approved',
-        model_used: 'custom-upload',
-      });
-    }
-  }
-
-  return path;
 }
 
 export async function uploadDoodleAndSend(params: {
@@ -563,7 +896,6 @@ export async function upsertDailyEntry(params: {
   entryDate: string;
   mood: MoodCode | null;
   reflection: string;
-  visibility: VisibilityMode;
 }): Promise<DailyEntry> {
   if (!supabase) throw new Error('Supabase 未設定');
   const { data, error } = await supabase
@@ -574,7 +906,7 @@ export async function upsertDailyEntry(params: {
         entry_date: params.entryDate,
         mood: params.mood,
         reflection: params.reflection.trim() || null,
-        reflection_visibility: params.visibility,
+        reflection_visibility: 'pair',
       },
       { onConflict: 'user_id,entry_date' },
     )
@@ -584,11 +916,10 @@ export async function upsertDailyEntry(params: {
   return data as DailyEntry;
 }
 
-export async function createDailyTask(params: {
+export async function createDailyWin(params: {
   userId: string;
   entryDate: string;
   title: string;
-  visibility: VisibilityMode;
   sortOrder: number;
 }): Promise<DailyTask> {
   if (!supabase) throw new Error('Supabase 未設定');
@@ -598,9 +929,9 @@ export async function createDailyTask(params: {
       user_id: params.userId,
       entry_date: params.entryDate,
       title: params.title.trim(),
-      is_done: false,
+      is_done: true,
       is_pinned_widget: true,
-      visibility: params.visibility,
+      visibility: 'pair',
       sort_order: params.sortOrder,
     })
     .select('*')
@@ -609,16 +940,7 @@ export async function createDailyTask(params: {
   return data as DailyTask;
 }
 
-export async function toggleDailyTaskDone(taskId: string, isDone: boolean): Promise<void> {
-  if (!supabase) return;
-  const { error } = await supabase
-    .from('daily_tasks')
-    .update({ is_done: isDone })
-    .eq('id', taskId);
-  if (error) throw new Error(error.message);
-}
-
-export async function deleteDailyTask(taskId: string): Promise<void> {
+export async function deleteDailyWin(taskId: string): Promise<void> {
   if (!supabase) return;
   const { error } = await supabase.from('daily_tasks').delete().eq('id', taskId);
   if (error) throw new Error(error.message);

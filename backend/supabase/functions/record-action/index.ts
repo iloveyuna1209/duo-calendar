@@ -25,7 +25,7 @@ Deno.serve(async (req) => {
     } = body;
 
     const supabase = getServiceClient();
-    let pushTitle = "雙人互動年曆";
+    const pushTitle = "雙人互動年曆";
     let pushBody = "對方剛剛更新了年曆";
 
     if (action === "update_status") {
@@ -54,7 +54,37 @@ Deno.serve(async (req) => {
         .select("user_id")
         .eq("room_id", room_id);
 
+      const isMember = members?.some((m) => m.user_id === user.id);
+      if (!isMember) {
+        return errorResponse("Forbidden room access", 403);
+      }
+
       const partner = members?.find((m) => m.user_id !== user.id);
+
+      // Turn-taking poke rule: must wait for partner to poke back before poking again
+      if (action === "poke") {
+        if (!partner) {
+          return errorResponse("尚未與夥伴連動，無法戳一下", 400);
+        }
+        const { data: latestPoke } = await supabase
+          .from("interactions")
+          .select("id, sender_id, created_at")
+          .eq("room_id", room_id)
+          .eq("kind", "poke")
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (latestPoke && latestPoke.sender_id === user.id) {
+          return jsonResponse(
+            {
+              error: "需要等對方回戳之後才能繼續戳喔！",
+              code: "POKE_WAITING_PARTNER",
+            },
+            409,
+          );
+        }
+      }
 
       await supabase.from("interactions").insert({
         room_id,
@@ -66,7 +96,7 @@ Deno.serve(async (req) => {
         asset_url: asset_url ?? null,
       });
 
-      if (action === "poke") pushBody = "輕輕戳了你的角色一下！";
+      if (action === "poke") pushBody = "輕輕戳了你的角色一下，輪到你回戳囉！";
       if (action === "cheer_text") pushBody = content ?? "傳了一句今日打氣給你";
       if (action === "cheer_doodle") pushBody = "畫了一張手繪便利貼給你！";
     } else if (action === "approve_illustration") {

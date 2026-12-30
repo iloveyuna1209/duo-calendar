@@ -3,36 +3,53 @@ export type UserStatusCode = 'free' | 'busy' | 'event' | 'studying' | 'resting' 
 export interface UserStatusMeta {
   code: UserStatusCode;
   defaultLabel: string;
-  emoji: string;
 }
 
 export const USER_STATUSES: readonly UserStatusMeta[] = [
-  { code: 'free', defaultLabel: '有空', emoji: '🟢' },
-  { code: 'busy', defaultLabel: '忙碌中', emoji: '🔴' },
-  { code: 'event', defaultLabel: '活動中', emoji: '🎉' },
-  { code: 'studying', defaultLabel: '專注中', emoji: '📖' },
-  { code: 'resting', defaultLabel: '休息中', emoji: '🌙' },
-  { code: 'custom', defaultLabel: '自訂', emoji: '✨' },
+  { code: 'free', defaultLabel: '有空' },
+  { code: 'busy', defaultLabel: '忙碌中' },
+  { code: 'event', defaultLabel: '活動中' },
+  { code: 'studying', defaultLabel: '專注中' },
+  { code: 'resting', defaultLabel: '休息中' },
+  { code: 'custom', defaultLabel: '自訂' },
 ] as const;
 
 export function getStatusMeta(code?: string | null): UserStatusMeta {
   return USER_STATUSES.find((s) => s.code === code) ?? USER_STATUSES[0];
 }
 
+export function resolveEffectiveStatus(
+  profile: Pick<UserProfile, 'current_status' | 'status_label' | 'status_expires_at'>,
+  nowMs: number = Date.now(),
+): { code: UserStatusCode; label: string; isExpired: boolean } {
+  const isExpired = Boolean(
+    profile.status_expires_at && Date.parse(profile.status_expires_at) <= nowMs,
+  );
+  if (isExpired) {
+    return { code: 'free', label: USER_STATUSES[0].defaultLabel, isExpired: true };
+  }
+  const meta = getStatusMeta(profile.current_status);
+  return {
+    code: meta.code,
+    label: profile.status_label || meta.defaultLabel,
+    isExpired: false,
+  };
+}
+
 export type MoodCode = 'warm' | 'happy' | 'tired' | 'calm' | 'stressed' | 'excited';
 
-export const MOOD_OPTIONS: ReadonlyArray<{ code: MoodCode; label: string; emoji: string }> = [
-  { code: 'warm', label: '暖暖的', emoji: '☀️' },
-  { code: 'happy', label: '開心', emoji: '😊' },
-  { code: 'calm', label: '平靜', emoji: '🍃' },
-  { code: 'excited', label: '期待', emoji: '✨' },
-  { code: 'tired', label: '有點累', emoji: '🫧' },
-  { code: 'stressed', label: '緊繃', emoji: '🌧️' },
+export const MOOD_OPTIONS: ReadonlyArray<{ code: MoodCode; label: string }> = [
+  { code: 'warm', label: '暖暖的' },
+  { code: 'happy', label: '開心' },
+  { code: 'calm', label: '平靜' },
+  { code: 'excited', label: '期待' },
+  { code: 'tired', label: '有點累' },
+  { code: 'stressed', label: '緊繃' },
 ];
 
-export type QuoteStyle = 'motivation_warm' | 'pun' | 'mixed';
 export type ViewMode = 'dual' | 'me' | 'partner';
 export type VisibilityMode = 'pair' | 'private';
+export type IllustrationVariant = 'dual' | 'solo';
 
 export interface ThemeTokens {
   id: string;
@@ -87,7 +104,6 @@ export interface UserProfile {
   display_name: string;
   timezone: string;
   birthday: string | null;
-  quote_style: QuoteStyle;
   raw_cutout_url: string | null;
   character_sheet_url: string | null;
   character_prompt_desc: string | null;
@@ -96,6 +112,9 @@ export interface UserProfile {
   status_expires_at: string | null;
   widget_theme_id: string;
   custom_bg_hex: string | null;
+  app_bg_hex: string | null;
+  memoir_cover_title: string | null;
+  onboarding_completed: boolean;
   latest_quote_text: string | null;
   show_lunar: boolean;
   widget_view_mode: ViewMode;
@@ -111,6 +130,15 @@ export interface RoomInfo {
   status: 'waiting' | 'active' | 'archived';
 }
 
+export interface AnniversaryItem {
+  id: string;
+  room_id: string | null;
+  owner_id: string;
+  title: string;
+  anniversary_date: string; // YYYY-MM-DD
+  created_at?: string;
+}
+
 export interface DailyTask {
   id: string;
   user_id: string;
@@ -120,6 +148,7 @@ export interface DailyTask {
   is_pinned_widget: boolean;
   visibility: VisibilityMode;
   sort_order: number;
+  created_at?: string;
 }
 
 export interface DailyEntry {
@@ -149,6 +178,7 @@ export interface DailyIllustration {
   room_id: string | null;
   owner_id: string;
   entry_date: string;
+  illustration_variant?: IllustrationVariant;
   quote_text_snapshot: string;
   holiday_tag: string | null;
   prompt_script: string | null;
@@ -160,6 +190,17 @@ export interface DailyIllustration {
   model_used: string;
 }
 
+export interface DayMemoirRecord {
+  dateIso: string;
+  myIllustration: DailyIllustration | null;
+  partnerIllustration: DailyIllustration | null;
+  myWins: DailyTask[];
+  partnerWins: DailyTask[];
+  myEntry: DailyEntry | null;
+  partnerEntry: DailyEntry | null;
+  interactions: InteractionItem[];
+}
+
 export const PRESET_BG_COLORS: ReadonlyArray<{ hex: string; label: string }> = [
   { hex: '#FDFCF9', label: '手繪白紙' },
   { hex: '#FFF5E8', label: '暖奶油' },
@@ -169,17 +210,14 @@ export const PRESET_BG_COLORS: ReadonlyArray<{ hex: string; label: string }> = [
   { hex: '#232B42', label: '月夜深藍' },
 ];
 
-export const HOLIDAY_TAG_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: '', label: '無（一般日）' },
-  { value: 'new_year', label: '元旦新年' },
-  { value: 'lunar_new_year', label: '農曆新年' },
-  { value: 'valentines', label: '情人節' },
-  { value: 'dragon_boat', label: '端午節' },
-  { value: 'mid_autumn', label: '中秋節' },
-  { value: 'halloween', label: '萬聖節' },
-  { value: 'christmas', label: '聖誕節' },
-  { value: 'anniversary', label: '專屬紀念日' },
-  { value: 'birthday', label: '生日' },
+export const PRESET_APP_BG_COLORS: ReadonlyArray<{ hex: string; label: string }> = [
+  { hex: '#F6F3EC', label: '暖米紙' },
+  { hex: '#F4EDE4', label: '燕麥拿鐵' },
+  { hex: '#EEF3EC', label: '晨霧綠' },
+  { hex: '#F8EEF1', label: '柔霧粉' },
+  { hex: '#ECF1F7', label: '靜謐霧藍' },
+  { hex: '#ECEAE4', label: '溫潤石灰' },
+  { hex: '#1E222B', label: '深夜墨藍' },
 ];
 
 export function formatLocalIsoDate(date: Date = new Date()): string {

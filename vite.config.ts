@@ -3,6 +3,9 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  resolve: {
+    preserveSymlinks: true,
+  },
   plugins: [
     react(),
     VitePWA({
@@ -13,6 +16,8 @@ export default defineConfig({
         'icons/icon-192.png',
         'icons/icon-512.png',
         'images/default-vignette.png',
+        'images/demo-bear.svg',
+        'images/demo-rabbit.svg',
         'fonts/HandwrittenTC-Regular.ttf',
       ],
       manifest: {

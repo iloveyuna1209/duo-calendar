@@ -1,0 +1,696 @@
+import {
+  ArrowLeft,
+  CalendarHeart,
+  Camera,
+  Copy,
+  Flame,
+  Link2Off,
+  Loader2,
+  PaintBucket,
+  Plus,
+  RotateCcw,
+  Settings,
+  Share2,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  UserRound,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { computeLinkedDays, nextMilestone } from '../core/engines/linkedDaysCalculator';
+import { parseIsoDateLocal, PRESET_APP_BG_COLORS } from '../core/models';
+import { processIllustrationCutoutBlob } from '../core/renderer/floodFillCutout';
+import type { DuoWorkspaceState } from '../services/duoService';
+
+interface SettingsViewProps {
+  workspace: DuoWorkspaceState;
+  isDemoMode: boolean;
+  onBack: () => void;
+  onCreateRoom: () => Promise<void>;
+  onJoinRoom: (inviteCode: string) => Promise<void>;
+  onLeaveRoom: () => Promise<void>;
+  onSimulatePartnerJoin?: () => void;
+  onUpdateProfile: (fields: {
+    display_name?: string;
+    birthday?: string | null;
+    app_bg_hex?: string | null;
+    show_lunar?: boolean;
+  }) => Promise<void>;
+  onAddAnniversary: (title: string, date: string) => Promise<void>;
+  onDeleteAnniversary: (id: string) => Promise<void>;
+  onGenerateCharacterSheet: (params: {
+    blob: Blob;
+    previewUrl: string;
+    description: string;
+  }) => Promise<void>;
+  onResetDemo?: () => void;
+  onNotify: (msg: string) => void;
+}
+
+function daysUntilNextAnniversary(
+  dateIso: string,
+  today: Date,
+): { daysLeft: number; nextYearCount: number } {
+  const parsed = parseIsoDateLocal(dateIso);
+  if (!parsed) return { daysLeft: 0, nextYearCount: 0 };
+  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  let target = new Date(today.getFullYear(), parsed.getMonth(), parsed.getDate());
+  if (target < todayStart) {
+    target = new Date(today.getFullYear() + 1, parsed.getMonth(), parsed.getDate());
+  }
+  const daysLeft = Math.round((target.getTime() - todayStart.getTime()) / (24 * 60 * 60 * 1000));
+  const nextYearCount = Math.max(0, target.getFullYear() - parsed.getFullYear());
+  return { daysLeft, nextYearCount };
+}
+
+export function SettingsView({
+  workspace,
+  isDemoMode,
+  onBack,
+  onCreateRoom,
+  onJoinRoom,
+  onLeaveRoom,
+  onSimulatePartnerJoin,
+  onUpdateProfile,
+  onAddAnniversary,
+  onDeleteAnniversary,
+  onGenerateCharacterSheet,
+  onResetDemo,
+  onNotify,
+}: SettingsViewProps) {
+  const { profile, partner, room, anniversaries } = workspace;
+
+  const [inviteInput, setInviteInput] = useState('');
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [confirmUnlink, setConfirmUnlink] = useState(false);
+
+  const [displayName, setDisplayName] = useState(profile.display_name);
+  const [birthday, setBirthday] = useState(profile.birthday ?? '');
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  // Multiple anniversaries form
+  const [annivTitle, setAnnivTitle] = useState('');
+  const [annivDate, setAnnivDate] = useState('');
+  const [addingAnniv, setAddingAnniv] = useState(false);
+
+  // Character sheet creation
+  const [charDesc, setCharDesc] = useState(profile.character_prompt_desc ?? '');
+  const [charPreviewUrl, setCharPreviewUrl] = useState<string | null>(
+    workspace.characterSheetSignedUrl,
+  );
+  const [charFileBlob, setCharFileBlob] = useState<Blob | null>(null);
+  const [generatingSheet, setGeneratingSheet] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  // Keep form inputs synced when profile refreshes (Realtime or Demo reset)
+  useEffect(() => {
+    setDisplayName(profile.display_name);
+    setBirthday(profile.birthday ?? '');
+    setCharDesc(profile.character_prompt_desc ?? '');
+  }, [profile.id, profile.display_name, profile.birthday, profile.character_prompt_desc]);
+
+  useEffect(() => {
+    setCharPreviewUrl((prev) => {
+      if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+      return workspace.characterSheetSignedUrl;
+    });
+  }, [workspace.characterSheetSignedUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (charPreviewUrl && charPreviewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(charPreviewUrl);
+      }
+    };
+  }, [charPreviewUrl]);
+
+  const now = useMemo(() => new Date(), []);
+  const linkedDays = useMemo(
+    () => computeLinkedDays(parseIsoDateLocal(room?.linked_since_date), now),
+    [room?.linked_since_date, now],
+  );
+  const upcomingMilestone = nextMilestone(linkedDays);
+  const milestonePct = Math.min(100, Math.round((linkedDays / upcomingMilestone) * 100));
+
+  const handleCopyInvite = async () => {
+    if (!room?.invite_code) return;
+    try {
+      await navigator.clipboard.writeText(room.invite_code);
+      onNotify(`已複製邀請碼 ${room.invite_code}`);
+    } catch {
+      onNotify(`邀請碼：${room.invite_code}`);
+    }
+  };
+
+  const handleShareInvite = async () => {
+    if (!room?.invite_code) return;
+    const shareText = `來和我連動「雙人互動年曆」！打開網址後輸入邀請碼：${room.invite_code}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: '雙人互動年曆邀請',
+          text: shareText,
+          url: window.location.origin,
+        });
+        return;
+      } catch {
+        // user cancelled
+      }
+    }
+    await handleCopyInvite();
+  };
+
+  const handleCreate = async () => {
+    setPairingBusy(true);
+    try {
+      await onCreateRoom();
+    } finally {
+      setPairingBusy(false);
+    }
+  };
+
+  const handleJoin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = inviteInput.trim().toUpperCase();
+    if (cleaned.length !== 6) {
+      onNotify('請輸入 6 碼房間邀請碼');
+      return;
+    }
+    setPairingBusy(true);
+    try {
+      await onJoinRoom(cleaned);
+      setInviteInput('');
+    } finally {
+      setPairingBusy(false);
+    }
+  };
+
+  const handleConfirmLeave = async () => {
+    setPairingBusy(true);
+    try {
+      await onLeaveRoom();
+      setConfirmUnlink(false);
+    } finally {
+      setPairingBusy(false);
+    }
+  };
+
+  const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const processed = await processIllustrationCutoutBlob(file, {
+        whiteThreshold: 248,
+        cropPadding: 8,
+        maxWidth: 768,
+        maxHeight: 768,
+      });
+      setCharFileBlob(processed);
+      setCharPreviewUrl(URL.createObjectURL(processed));
+      onNotify('已載入角色參考照片，點下方按鈕即可生成手繪設定圖');
+    } catch {
+      setCharFileBlob(file);
+      setCharPreviewUrl(URL.createObjectURL(file));
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleGenerateSheet = async () => {
+    if (!charFileBlob || !charPreviewUrl) {
+      onNotify('請先選擇一張照片作為角色參考');
+      return;
+    }
+    setGeneratingSheet(true);
+    try {
+      await onGenerateCharacterSheet({
+        blob: charFileBlob,
+        previewUrl: charPreviewUrl,
+        description: charDesc,
+      });
+    } finally {
+      setGeneratingSheet(false);
+    }
+  };
+
+  const handleSavePersonal = async () => {
+    setSavingSettings(true);
+    try {
+      await onUpdateProfile({
+        display_name: displayName.trim() || '新夥伴',
+        birthday: birthday || null,
+      });
+      onNotify('已儲存個人資料設定');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleSubmitAnniversary = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!annivTitle.trim() || !annivDate) {
+      onNotify('請填寫紀念日名稱與日期');
+      return;
+    }
+    setAddingAnniv(true);
+    try {
+      await onAddAnniversary(annivTitle.trim(), annivDate);
+      setAnnivTitle('');
+      setAnnivDate('');
+    } finally {
+      setAddingAnniv(false);
+    }
+  };
+
+  return (
+    <div className="page-scroll">
+      <div className="subpage-nav">
+        <button type="button" className="back-btn" onClick={onBack}>
+          <ArrowLeft size={16} />
+          返回今日年曆
+        </button>
+      </div>
+
+      <header className="top-bar">
+        <div>
+          <h1 className="brand-title">
+            <Settings size={20} />
+            設定
+          </h1>
+          <p className="brand-subtitle">
+            應用程式背景底色、雙人連動與斷開、專屬紀念日、角色與個人資料。
+          </p>
+        </div>
+      </header>
+
+      {/* Application Background Color Selector */}
+      <section className="section-card">
+        <div className="section-header">
+          <h2 className="section-title">
+            <PaintBucket size={16} />
+            應用程式背景底色
+          </h2>
+          <span className="section-hint">即時更換全站畫布底色</span>
+        </div>
+
+        <div className="swatch-row">
+          {PRESET_APP_BG_COLORS.map((preset) => {
+            const active =
+              (profile.app_bg_hex ?? '#F6F3EC').toUpperCase() === preset.hex.toUpperCase();
+            return (
+              <button
+                key={preset.hex}
+                type="button"
+                className={`swatch-btn ${active ? 'active' : ''}`}
+                style={{ backgroundColor: preset.hex }}
+                title={preset.label}
+                aria-label={`選擇應用程式底色：${preset.label}`}
+                onClick={() => onUpdateProfile({ app_bg_hex: preset.hex })}
+              />
+            );
+          })}
+          <label className="color-input-wrap" title="自訂應用程式底色">
+            <Plus size={16} />
+            <input
+              type="color"
+              value={profile.app_bg_hex ?? '#F6F3EC'}
+              onChange={(e) =>
+                onUpdateProfile({ app_bg_hex: e.target.value.toUpperCase() })
+              }
+            />
+          </label>
+        </div>
+      </section>
+
+      {/* Pairing, Unlink & Demo Link Simulator */}
+      <section className="section-card">
+        <div className="section-header">
+          <h2 className="section-title">
+            <Flame size={16} />
+            雙人連動管理
+          </h2>
+          {partner && linkedDays > 0 && <span className="linked-pill">第 {linkedDays} 天</span>}
+        </div>
+
+        {room ? (
+          <>
+            <div className="invite-code-box">
+              <div>
+                <div style={{ fontSize: 11.5, color: '#8c3d1e', fontWeight: 600 }}>
+                  房間邀請碼（{room.status === 'active' && partner ? '已連動' : '等待夥伴加入'}）
+                </div>
+                <div className="invite-code-value">{room.invite_code}</div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="複製邀請碼"
+                  onClick={handleCopyInvite}
+                >
+                  <Copy size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="分享邀請連結"
+                  onClick={handleShareInvite}
+                >
+                  <Share2 size={16} />
+                </button>
+              </div>
+            </div>
+
+            {partner ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>
+                    連動夥伴：{partner.display_name}（各自保有獨立年曆與專屬角色插畫）
+                  </span>
+                  <span className="section-hint">
+                    距離 {upcomingMilestone} 天里程碑還差{' '}
+                    {Math.max(0, upcomingMilestone - linkedDays)} 天
+                  </span>
+                </div>
+                <div className="progress-track">
+                  <div className="progress-fill" style={{ width: `${milestonePct}%` }} />
+                </div>
+                <p className="section-hint">
+                  純累計連動天數（零斷簽懲罰），達 7 / 30 / 100 / 365 天自動解鎖限定紙感主題。
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <p className="section-hint">
+                  把上面的 6 碼邀請碼傳給對方，對方打開網址輸入後即開始同步雙方獨立年曆！
+                </p>
+                {isDemoMode && onSimulatePartnerJoin && (
+                  <button
+                    type="button"
+                    className="btn btn-accent"
+                    onClick={onSimulatePartnerJoin}
+                  >
+                    <UserPlus size={16} />
+                    模擬夥伴「兔兔」輸入邀請碼加入
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Unlink / Disconnect Room with 2-step Confirmation */}
+            {!confirmUnlink ? (
+              <button
+                id="btn-unlink-room"
+                type="button"
+                className="btn btn-danger-outline"
+                disabled={pairingBusy}
+                onClick={() => setConfirmUnlink(true)}
+              >
+                <Link2Off size={15} />
+                {partner ? '解除雙人連動' : '取消等待房間'}
+              </button>
+            ) : (
+              <div className="danger-confirm-box">
+                <p style={{ margin: 0, fontSize: 13, color: '#8f2525' }}>
+                  {partner
+                    ? `確定要解除與 ${partner.display_name} 的連動嗎？解除後將回到單人模式，你自己的個人年曆與回憶錄紀錄都會完整保留。`
+                    : '確定要關閉這個等待中的房間並回到單人模式嗎？'}
+                </p>
+                <div className="btn-row" style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={pairingBusy}
+                    onClick={() => setConfirmUnlink(false)}
+                  >
+                    先不要
+                  </button>
+                  <button
+                    id="btn-confirm-unlink"
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={pairingBusy}
+                    onClick={handleConfirmLeave}
+                  >
+                    {pairingBusy ? <Loader2 size={15} className="spin" /> : <Link2Off size={15} />}
+                    確認解除連動
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="section-hint">
+              建立專屬房間取得 6 碼邀請碼，或輸入對方的邀請碼完成連動。
+              {isDemoMode && '（單機預覽可直接建立房間模擬等待、或輸入任意 6 碼體驗加入連動！）'}
+            </p>
+            <button
+              id="btn-create-room"
+              type="button"
+              className="btn btn-accent"
+              disabled={pairingBusy}
+              onClick={handleCreate}
+            >
+              {pairingBusy ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}
+              建立雙人房間（產生 6 碼邀請碼）
+            </button>
+
+            <form className="task-input-row" onSubmit={handleJoin}>
+              <input
+                type="text"
+                className="input"
+                maxLength={6}
+                placeholder={isDemoMode ? '輸入任意 6 碼（例：DUO826）' : '輸入對方的 6 碼邀請碼…'}
+                style={{ textTransform: 'uppercase', letterSpacing: '0.12em' }}
+                value={inviteInput}
+                onChange={(e) => setInviteInput(e.target.value.toUpperCase())}
+              />
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={pairingBusy}
+                style={{ whiteSpace: 'nowrap' }}
+              >
+                加入房間
+              </button>
+            </form>
+          </>
+        )}
+      </section>
+
+      {/* Multiple Custom Anniversaries */}
+      <section className="section-card">
+        <div className="section-header">
+          <h2 className="section-title">
+            <CalendarHeart size={16} />
+            專屬紀念日（{anniversaries.length}）
+          </h2>
+          <span className="section-hint">可新增多個，當日自動換膚</span>
+        </div>
+
+        <form
+          onSubmit={handleSubmitAnniversary}
+          style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+        >
+          <div className="date-grid">
+            <input
+              type="text"
+              className="input"
+              maxLength={30}
+              placeholder="紀念日名稱（例：交往紀念日）"
+              value={annivTitle}
+              onChange={(e) => setAnnivTitle(e.target.value)}
+            />
+            <input
+              type="date"
+              className="input"
+              aria-label="紀念日日期"
+              value={annivDate}
+              onChange={(e) => setAnnivDate(e.target.value)}
+            />
+          </div>
+          <button
+            type="submit"
+            className="btn btn-secondary"
+            disabled={addingAnniv || !annivTitle.trim() || !annivDate}
+          >
+            {addingAnniv ? <Loader2 size={15} className="spin" /> : <Plus size={15} />}
+            新增專屬紀念日
+          </button>
+        </form>
+
+        {anniversaries.length > 0 ? (
+          <ul className="task-list">
+            {anniversaries.map((item) => {
+              const { daysLeft, nextYearCount } = daysUntilNextAnniversary(
+                item.anniversary_date,
+                now,
+              );
+              return (
+                <li key={item.id} className="anniv-item">
+                  <div className="anniv-info">
+                    <strong>{item.title}</strong>
+                    <span className="section-hint">
+                      {item.anniversary_date}
+                      {daysLeft === 0
+                        ? ' · 就是今天！'
+                        : ` · 距離${nextYearCount > 0 ? `第 ${nextYearCount} 週年` : '下次'}還有 ${daysLeft} 天`}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ padding: 6 }}
+                    aria-label={`刪除紀念日 ${item.title}`}
+                    onClick={() => onDeleteAnniversary(item.id)}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="section-hint">
+            尚未新增專屬紀念日，新增後每年當天都會換上專屬主題並反映在隔日自動繪圖中。
+          </p>
+        )}
+      </section>
+
+      {/* Character Sheet Generator */}
+      <section className="section-card">
+        <div className="section-header">
+          <h2 className="section-title">
+            <UserRound size={16} />
+            我的專屬手繪角色設定
+          </h2>
+        </div>
+        <p className="section-hint">
+          上傳代表你（或毛孩／玩偶）的照片生成個人角色設定圖；系統會在每日夜間自動替你繪製隔天的透明去背個人插畫（每位使用者各自獨立生成）。
+        </p>
+
+        {charPreviewUrl && (
+          <div className="studio-preview checkerboard" style={{ height: 190 }}>
+            <img src={charPreviewUrl} alt="我的角色設定圖預覽" />
+          </div>
+        )}
+
+        <div className="field">
+          <label htmlFor="char-desc" className="field-label">
+            保留特徵備註（選填）
+          </label>
+          <input
+            id="char-desc"
+            type="text"
+            className="input"
+            maxLength={80}
+            placeholder="例如：圓框眼鏡、橘白毛色、常戴米色圍巾"
+            value={charDesc}
+            onChange={(e) => setCharDesc(e.target.value)}
+          />
+        </div>
+
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/*"
+          style={{ display: 'none' }}
+          onChange={handlePhotoSelected}
+        />
+
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => photoInputRef.current?.click()}
+          >
+            <Camera size={16} />
+            選擇參考照
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={generatingSheet || !charFileBlob}
+            onClick={handleGenerateSheet}
+          >
+            {generatingSheet ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}
+            生成角色圖
+          </button>
+        </div>
+      </section>
+
+      {/* Personal & Calendar Preferences */}
+      <section className="section-card">
+        <h2 className="section-title">個人資料與年曆偏好</h2>
+
+        <div className="date-grid">
+          <div className="field">
+            <label htmlFor="display-name" className="field-label">
+              我的暱稱
+            </label>
+            <input
+              id="display-name"
+              type="text"
+              className="input"
+              maxLength={20}
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="my-birthday" className="field-label">
+              我的生日（當日自動換膚）
+            </label>
+            <input
+              id="my-birthday"
+              type="date"
+              className="input"
+              value={birthday}
+              onChange={(e) => setBirthday(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={savingSettings}
+          onClick={handleSavePersonal}
+        >
+          {savingSettings ? '儲存中…' : '儲存個人資料'}
+        </button>
+
+        <div className="toggle-row" style={{ marginTop: 4 }}>
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 600 }}>顯示農曆日期</div>
+            <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+              於年曆卡右上角顯示傳統農曆（例：正月初一、八月十五）
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={profile.show_lunar}
+            className={`switch ${profile.show_lunar ? 'on' : ''}`}
+            onClick={() => onUpdateProfile({ show_lunar: !profile.show_lunar })}
+          >
+            <span className="switch-thumb" />
+          </button>
+        </div>
+
+        {isDemoMode && onResetDemo && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ marginTop: 6 }}
+            onClick={onResetDemo}
+          >
+            <RotateCcw size={15} />
+            重設單機示範資料（含初次設定）
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}

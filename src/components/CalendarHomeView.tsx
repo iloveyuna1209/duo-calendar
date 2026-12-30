@@ -1,17 +1,19 @@
 import {
-  Check,
-  Eye,
-  EyeOff,
+  Award,
+  BookOpen,
   Flame,
-  Heart,
+  Hand,
   LogOut,
   Palette,
+  PenTool,
   Plus,
-  RefreshCw,
+  Settings,
   Sparkles,
   Trash2,
+  User,
+  Users,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   formatLunarTraditional,
   monthAbbrevEn,
@@ -22,23 +24,26 @@ import { computeLinkedDays } from '../core/engines/linkedDaysCalculator';
 import { resolveTheme, selectDailyQuote } from '../core/engines/holidayRuleEngine';
 import {
   formatLocalIsoDate,
-  getStatusMeta,
   MOOD_OPTIONS,
   parseIsoDateLocal,
   PRESET_BG_COLORS,
+  resolveEffectiveStatus,
   USER_STATUSES,
   type DailyEntry,
+  type DailyIllustration,
   type MoodCode,
   type QuoteEntry,
   type ThemeRuleEntry,
+  type ThemeTokens,
+  type UserProfile,
   type UserStatusCode,
   type ViewMode,
-  type VisibilityMode,
 } from '../core/models';
 import holidayThemesJson from '../data/holiday_themes.json';
 import quotesPunJson from '../data/quotes_pun.json';
 import quotesWarmJson from '../data/quotes_warm.json';
 import type { DuoWorkspaceState } from '../services/duoService';
+import { HandDrawnHeartSvg, MoodIcon, StatusIcon } from './CustomIcons';
 import { InstallBanner } from './InstallBanner';
 
 const THEME_CATALOG = holidayThemesJson as ThemeRuleEntry[];
@@ -53,18 +58,16 @@ interface CalendarHomeViewProps {
   onStatusChange: (status: UserStatusCode, customLabel?: string) => Promise<void>;
   onBgColorChange: (hex: string) => Promise<void>;
   onViewModeChange: (mode: ViewMode) => Promise<void>;
-  onPoke: () => Promise<void>;
-  onSaveQuote: (quoteText: string) => Promise<void>;
-  onAddTask: (title: string, visibility: VisibilityMode) => Promise<void>;
-  onToggleTask: (taskId: string, isDone: boolean) => Promise<void>;
-  onDeleteTask: (taskId: string) => Promise<void>;
+  onPoke: () => Promise<boolean>;
+  onSimulatePartnerPokeBack?: () => void;
+  onAddWin: (title: string) => Promise<void>;
+  onDeleteWin: (taskId: string) => Promise<void>;
   onSaveEntry: (entry: {
     mood: MoodCode | null;
     reflection: string;
-    visibility: VisibilityMode;
   }) => Promise<void>;
   onSignOut: () => Promise<void>;
-  onGoToPartnerTab: () => void;
+  onNavigate: (page: 'memoir' | 'doodle' | 'settings') => void;
 }
 
 export function CalendarHomeView({
@@ -74,76 +77,143 @@ export function CalendarHomeView({
   onBgColorChange,
   onViewModeChange,
   onPoke,
-  onSaveQuote,
-  onAddTask,
-  onToggleTask,
-  onDeleteTask,
+  onSimulatePartnerPokeBack,
+  onAddWin,
+  onDeleteWin,
   onSaveEntry,
   onSignOut,
-  onGoToPartnerTab,
+  onNavigate,
 }: CalendarHomeViewProps) {
-  const { profile, partner, room, illustration, interactions, tasks, partnerTasks, entry, partnerEntry } =
-    workspace;
+  const {
+    profile,
+    partner,
+    room,
+    anniversaries,
+    myIllustration,
+    partnerIllustration,
+    interactions,
+    latestPoke,
+    tasks,
+    partnerTasks,
+    entry,
+    partnerEntry,
+  } = workspace;
 
-  const now = useMemo(() => new Date(), []);
+  const [now, setNow] = useState(() => new Date());
+
+  // Automatically roll over date & re-evaluate 2h status expiration across midnight / tab resume
+  useEffect(() => {
+    const syncClock = () => setNow(new Date());
+    const timer = window.setInterval(syncClock, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') syncClock();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+
+  const nowMs = now.getTime();
   const todayIso = useMemo(() => formatLocalIsoDate(now), [now]);
   const lunar = useMemo(() => solarToLunar(now), [now]);
+  const myEffectiveStatus = useMemo(
+    () => resolveEffectiveStatus(profile, nowMs),
+    [profile, nowMs],
+  );
 
   const linkedDays = useMemo(
     () => computeLinkedDays(parseIsoDateLocal(room?.linked_since_date), now),
     [room?.linked_since_date, now],
   );
 
-  const activeTheme = useMemo(
+  // If not paired with a partner, always render solo personal calendar
+  const effectiveViewMode: ViewMode = partner ? profile.widget_view_mode ?? 'dual' : 'me';
+
+  // Independent theme for MY calendar
+  const myTheme = useMemo(
     () =>
       resolveTheme({
         date: now,
         catalog: THEME_CATALOG,
+        anniversaries,
         pairAnniversary: parseIsoDateLocal(room?.anniversary_date),
         myBirthday: parseIsoDateLocal(profile.birthday),
-        partnerBirthday: parseIsoDateLocal(partner?.birthday),
         linkedDays,
         userCustomBgHex: profile.custom_bg_hex,
       }),
-    [now, room?.anniversary_date, profile.birthday, partner?.birthday, linkedDays, profile.custom_bg_hex],
+    [now, anniversaries, room?.anniversary_date, profile.birthday, linkedDays, profile.custom_bg_hex],
   );
 
-  const [quoteOffset, setQuoteOffset] = useState(0);
-  const autoQuote = useMemo(
-    () =>
-      selectDailyQuote({
-        dateIso: todayIso,
-        quotes: ALL_QUOTES,
-        style: profile.quote_style,
-        holidayTag: activeTheme.holidayTag,
-        offset: quoteOffset,
-      }),
-    [todayIso, profile.quote_style, activeTheme.holidayTag, quoteOffset],
+  // Independent theme for PARTNER's calendar
+  const partnerTheme = useMemo(() => {
+    if (!partner) return null;
+    return resolveTheme({
+      date: now,
+      catalog: THEME_CATALOG,
+      anniversaries,
+      pairAnniversary: parseIsoDateLocal(room?.anniversary_date),
+      myBirthday: parseIsoDateLocal(partner.birthday),
+      linkedDays,
+      userCustomBgHex: partner.custom_bg_hex,
+    });
+  }, [partner, now, anniversaries, room?.anniversary_date, linkedDays]);
+
+  // Independent deterministic daily quote for ME
+  const myQuote = useMemo(() => {
+    if (myIllustration?.quote_text_snapshot) return myIllustration.quote_text_snapshot;
+    return selectDailyQuote({
+      dateIso: todayIso,
+      quotes: ALL_QUOTES,
+      holidayTag: myTheme.holidayTag,
+      scopeSeed: profile.id,
+    }).text;
+  }, [myIllustration?.quote_text_snapshot, todayIso, myTheme.holidayTag, profile.id]);
+
+  // Independent deterministic daily quote for PARTNER
+  const partnerQuote = useMemo(() => {
+    if (!partner || !partnerTheme) return '';
+    if (partnerIllustration?.quote_text_snapshot) return partnerIllustration.quote_text_snapshot;
+    return selectDailyQuote({
+      dateIso: todayIso,
+      quotes: ALL_QUOTES,
+      holidayTag: partnerTheme.holidayTag,
+      scopeSeed: partner.id,
+    }).text;
+  }, [partner, partnerTheme, partnerIllustration?.quote_text_snapshot, todayIso]);
+
+  // Turn-taking poke rule
+  const waitingForPartnerPokeBack = Boolean(
+    partner && latestPoke && latestPoke.sender_id === profile.id,
+  );
+  const partnerPokedMeWaitingReply = Boolean(
+    partner && latestPoke && latestPoke.sender_id !== profile.id,
   );
 
-  const displayQuote =
-    quoteOffset > 0
-      ? autoQuote.text
-      : profile.latest_quote_text || illustration?.quote_text_snapshot || autoQuote.text;
-
-  // Poke animation state
-  const [bouncing, setBouncing] = useState(false);
+  // Bounce animation for poking partner mascot
+  const [partnerBouncing, setPartnerBouncing] = useState(false);
   const [pokeBurstKey, setPokeBurstKey] = useState(0);
 
   // Custom status inline input
   const [customStatusDraft, setCustomStatusDraft] = useState(
-    profile.current_status === 'custom' ? profile.status_label ?? '' : '',
+    myEffectiveStatus.code === 'custom' ? myEffectiveStatus.label : '',
   );
 
-  // Tasks & daily journal state
-  const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskVis, setNewTaskVis] = useState<VisibilityMode>('pair');
+  useEffect(() => {
+    setCustomStatusDraft(myEffectiveStatus.code === 'custom' ? myEffectiveStatus.label : '');
+  }, [myEffectiveStatus.code, myEffectiveStatus.label]);
+
+  // Daily shared wins & mood journal state
+  const [newWinTitle, setNewWinTitle] = useState('');
   const [moodDraft, setMoodDraft] = useState<MoodCode | null>(entry?.mood ?? null);
   const [reflectionDraft, setReflectionDraft] = useState(entry?.reflection ?? '');
-  const [reflectionVis, setReflectionVis] = useState<VisibilityMode>(
-    entry?.reflection_visibility ?? 'pair',
-  );
   const [savingJournal, setSavingJournal] = useState(false);
+
+  useEffect(() => {
+    setMoodDraft(entry?.mood ?? null);
+    setReflectionDraft(entry?.reflection ?? '');
+  }, [entry?.mood, entry?.reflection]);
 
   const todayPokes = useMemo(
     () => interactions.filter((i) => i.kind === 'poke').length,
@@ -160,32 +230,21 @@ export function CalendarHomeView({
     [interactions, partner],
   );
 
-  const handleTapMascot = async () => {
-    setBouncing(true);
-    setPokeBurstKey((k) => k + 1);
-    window.setTimeout(() => setBouncing(false), 320);
-    await onPoke();
+  const handleTapPartnerMascot = async () => {
+    const ok = await onPoke();
+    if (ok) {
+      setPartnerBouncing(true);
+      setPokeBurstKey((k) => k + 1);
+      window.setTimeout(() => setPartnerBouncing(false), 320);
+    }
   };
 
-  const handleShuffleQuote = async () => {
-    const nextOffset = quoteOffset + 1;
-    setQuoteOffset(nextOffset);
-    const picked = selectDailyQuote({
-      dateIso: todayIso,
-      quotes: ALL_QUOTES,
-      style: profile.quote_style,
-      holidayTag: activeTheme.holidayTag,
-      offset: nextOffset,
-    });
-    await onSaveQuote(picked.text);
-  };
-
-  const handleSubmitTask = async (e: React.FormEvent) => {
+  const handleSubmitWin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = newTaskTitle.trim();
+    const trimmed = newWinTitle.trim();
     if (!trimmed) return;
-    setNewTaskTitle('');
-    await onAddTask(trimmed, newTaskVis);
+    setNewWinTitle('');
+    await onAddWin(trimmed);
   };
 
   const handleSaveJournal = async () => {
@@ -194,21 +253,159 @@ export function CalendarHomeView({
       await onSaveEntry({
         mood: moodDraft,
         reflection: reflectionDraft,
-        visibility: reflectionVis,
       });
     } finally {
       setSavingJournal(false);
     }
   };
 
-  const myStatusMeta = getStatusMeta(profile.current_status);
-  const partnerStatusMeta = partner ? getStatusMeta(partner.current_status) : null;
-  const viewMode = profile.widget_view_mode ?? 'dual';
-
-  const renderMoodLabel = (e: DailyEntry | null) => {
+  const renderMoodBadge = (e: DailyEntry | null) => {
     if (!e?.mood) return null;
     const found = MOOD_OPTIONS.find((m) => m.code === e.mood);
-    return found ? `${found.emoji} ${found.label}` : null;
+    if (!found) return null;
+    return (
+      <span className="inline-icon-text">
+        <MoodIcon code={found.code} size={13} />
+        {found.label}
+      </span>
+    );
+  };
+
+  const renderIndependentCalendarCard = (opts: {
+    owner: UserProfile;
+    isPartnerCard: boolean;
+    theme: ThemeTokens;
+    illustration: DailyIllustration | null;
+    quote: string;
+    compact: boolean;
+  }) => {
+    const { owner, isPartnerCard, theme, illustration, quote, compact } = opts;
+    const effectiveStatus = resolveEffectiveStatus(owner, nowMs);
+    const fallbackSrc = isPartnerCard ? '/images/demo-rabbit.svg' : '/images/demo-bear.svg';
+
+    return (
+      <section
+        key={owner.id}
+        className={`calendar-card frame-${theme.frameStyle} ${compact ? 'calendar-card-dual' : ''}`}
+        aria-label={`${owner.display_name} 的今日年曆`}
+        style={{
+          background:
+            theme.bgHex === theme.bgGradientEndHex
+              ? theme.bgHex
+              : `linear-gradient(155deg, ${theme.bgHex} 0%, ${theme.bgGradientEndHex} 100%)`,
+          color: theme.inkHex,
+        }}
+      >
+        {/* Owner identification strip when viewing dual or partner */}
+        {(compact || isPartnerCard) && (
+          <div className="card-owner-strip" style={{ color: theme.mutedInkHex }}>
+            <span
+              className="owner-pill"
+              style={{ borderColor: `${theme.inkHex}26`, color: theme.inkHex }}
+            >
+              <User size={11} />
+              {compact
+                ? isPartnerCard
+                  ? owner.display_name
+                  : `我 · ${owner.display_name}`
+                : isPartnerCard
+                  ? `${owner.display_name} 的年曆`
+                  : `我的年曆 · ${owner.display_name}`}
+            </span>
+          </div>
+        )}
+
+        <div className="calendar-card-top">
+          <div className="date-lockup">
+            <span className="date-month">{monthAbbrevEn(now)}</span>
+            <span className="date-day">{now.getDate()}</span>
+          </div>
+
+          <div className="date-meta-right" style={{ color: theme.mutedInkHex }}>
+            <span className="date-weekday">{weekdayTraditional(now)}</span>
+            {profile.show_lunar && lunar && (
+              <span className="date-lunar">{formatLunarTraditional(lunar)}</span>
+            )}
+            {theme.id !== 'default_paper' && theme.id !== 'user_custom' && (
+              <span className="theme-tag-badge" style={{ color: theme.accentHex }}>
+                {theme.name}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {isPartnerCard ? (
+          <button
+            id="btn-poke-mascot"
+            type="button"
+            className={`vignette-stage ${partnerBouncing ? 'bouncing' : ''} ${
+              waitingForPartnerPokeBack ? 'poke-locked' : ''
+            }`}
+            onClick={handleTapPartnerMascot}
+            style={{ color: theme.mutedInkHex }}
+          >
+            {pokeBurstKey > 0 && (
+              <span key={pokeBurstKey} className="poke-burst">
+                <Sparkles size={13} />
+                輕輕戳了 {owner.display_name} 一下！
+              </span>
+            )}
+            <img
+              src={illustration?.signed_image_url || fallbackSrc}
+              alt={`${owner.display_name} 的今日專屬手繪插畫`}
+              className="vignette-img"
+            />
+            <span className="poke-hint">
+              {waitingForPartnerPokeBack ? (
+                <>
+                  <Hand size={11} />
+                  {compact ? '等待對方回戳中' : `已戳對方，等待 ${owner.display_name} 回戳後才能再戳`}
+                </>
+              ) : partnerPokedMeWaitingReply ? (
+                <>
+                  <HandDrawnHeartSvg size={11} />
+                  {compact ? '對方戳你！點角色回戳' : `${owner.display_name} 戳了你一下！點角色回戳`}
+                </>
+              ) : (
+                <>
+                  <HandDrawnHeartSvg size={11} />
+                  {compact
+                    ? `點角色戳${owner.display_name}`
+                    : `點一下角色戳戳 ${owner.display_name}${todayPokes > 0 ? ` · 今日互動 ${todayPokes} 次` : ''}`}
+                </>
+              )}
+            </span>
+          </button>
+        ) : (
+          <div className="vignette-stage" style={{ color: theme.mutedInkHex }}>
+            <img
+              src={illustration?.signed_image_url || fallbackSrc}
+              alt={`${owner.display_name} 的今日專屬手繪插畫`}
+              className="vignette-img"
+            />
+            <span className="poke-hint">
+              <Sparkles size={11} />
+              {compact ? '我的今日插畫' : `${owner.display_name} 的專屬每日插畫`}
+            </span>
+          </div>
+        )}
+
+        <div className="quote-block">
+          <p className="quote-text">{quote}</p>
+        </div>
+
+        <div className="status-row">
+          <span className="status-badge" style={{ borderColor: `${theme.inkHex}33` }}>
+            <StatusIcon code={effectiveStatus.code} size={compact ? 11 : 13} />
+            <span className="status-badge-text">
+              {compact
+                ? effectiveStatus.label
+                : `${owner.display_name} · ${effectiveStatus.label}`}
+            </span>
+          </span>
+        </div>
+      </section>
+    );
   };
 
   return (
@@ -221,18 +418,27 @@ export function CalendarHomeView({
               ? `與 ${partner.display_name} 同步中`
               : room
                 ? `等待夥伴輸入邀請碼 ${room.invite_code}`
-                : '單人模式 · 可至「雙人設定」邀請夥伴'}
+                : '單人模式 · 可至「設定」建立或加入連動'}
           </p>
         </div>
         <div className="top-actions">
           <button
             type="button"
             className="linked-pill"
-            onClick={onGoToPartnerTab}
+            onClick={() => onNavigate('settings')}
             title="檢視雙人連動與里程碑"
           >
             <Flame size={14} />
-            {linkedDays > 0 ? `連動第 ${linkedDays} 天` : '尚未配對'}
+            {partner && linkedDays > 0 ? `連動第 ${linkedDays} 天` : '尚未連動'}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => onNavigate('settings')}
+            aria-label="開啟設定"
+            title="設定"
+          >
+            <Settings size={16} />
           </button>
           <button
             type="button"
@@ -250,118 +456,149 @@ export function CalendarHomeView({
 
       {isDemoMode && (
         <div className="mode-ribbon">
-          <span>目前為單機預覽模式（資料存於本機瀏覽器）</span>
-          <button
-            type="button"
-            className="btn-ghost"
-            style={{ fontSize: 12, padding: '2px 6px', fontWeight: 600 }}
-            onClick={onSignOut}
-          >
-            登入同步
-          </button>
+          <span>單機預覽模式（可至設定測試連動與斷連動）</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {waitingForPartnerPokeBack && onSimulatePartnerPokeBack && (
+              <button
+                type="button"
+                className="privacy-pill"
+                onClick={onSimulatePartnerPokeBack}
+              >
+                模擬對方回戳
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ fontSize: 12, padding: '2px 6px', fontWeight: 600 }}
+              onClick={onSignOut}
+            >
+              登入同步
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Hero Desk Calendar Card */}
-      <section
-        className={`calendar-card frame-${activeTheme.frameStyle}`}
-        aria-label="今日手繪年曆卡"
-        style={{
-          background:
-            activeTheme.bgHex === activeTheme.bgGradientEndHex
-              ? activeTheme.bgHex
-              : `linear-gradient(155deg, ${activeTheme.bgHex} 0%, ${activeTheme.bgGradientEndHex} 100%)`,
-          color: activeTheme.inkHex,
-        }}
-      >
-        <div className="calendar-card-top">
-          <div className="date-lockup">
-            <span className="date-month">{monthAbbrevEn(now)}</span>
-            <span className="date-day">{now.getDate()}</span>
-          </div>
-
-          <div className="date-meta-right" style={{ color: activeTheme.mutedInkHex }}>
-            <span className="date-weekday">{weekdayTraditional(now)}</span>
-            {profile.show_lunar && lunar && (
-              <span className="date-lunar">{formatLunarTraditional(lunar)}</span>
-            )}
-            {activeTheme.id !== 'default_paper' && activeTheme.id !== 'user_custom' && (
-              <span
-                className="theme-tag-badge"
-                style={{ color: activeTheme.accentHex }}
-              >
-                {activeTheme.name}
-              </span>
-            )}
+      {/* Calendar View Mode Switcher: 雙人 / 僅我 / 僅[對方名稱] */}
+      {partner && (
+        <div className="calendar-view-bar" role="tablist" aria-label="年曆檢視方式">
+          <span className="calendar-view-caption">
+            {effectiveViewMode === 'dual'
+              ? '同時檢視雙方獨立年曆'
+              : effectiveViewMode === 'me'
+                ? `${profile.display_name} 的年曆`
+                : `${partner.display_name} 的年曆`}
+          </span>
+          <div className="segmented-control">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveViewMode === 'dual'}
+              className={`seg-btn ${effectiveViewMode === 'dual' ? 'active' : ''}`}
+              onClick={() => onViewModeChange('dual')}
+            >
+              <Users size={13} />
+              雙人
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveViewMode === 'me'}
+              className={`seg-btn ${effectiveViewMode === 'me' ? 'active' : ''}`}
+              onClick={() => onViewModeChange('me')}
+            >
+              <User size={13} />
+              僅我
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveViewMode === 'partner'}
+              className={`seg-btn ${effectiveViewMode === 'partner' ? 'active' : ''}`}
+              onClick={() => onViewModeChange('partner')}
+            >
+              <User size={13} />
+              僅{partner.display_name}
+            </button>
           </div>
         </div>
+      )}
 
+      {/* Independent Calendar Card(s) */}
+      <div className={`calendars-stack ${effectiveViewMode === 'dual' && partner ? 'dual-stack' : ''}`}>
+        {(effectiveViewMode === 'dual' || effectiveViewMode === 'me') &&
+          renderIndependentCalendarCard({
+            owner: profile,
+            isPartnerCard: false,
+            theme: myTheme,
+            illustration: myIllustration,
+            quote: myQuote,
+            compact: effectiveViewMode === 'dual' && Boolean(partner),
+          })}
+
+        {(effectiveViewMode === 'dual' || effectiveViewMode === 'partner') &&
+          partner &&
+          partnerTheme &&
+          renderIndependentCalendarCard({
+            owner: partner,
+            isPartnerCard: true,
+            theme: partnerTheme,
+            illustration: partnerIllustration,
+            quote: partnerQuote,
+            compact: effectiveViewMode === 'dual',
+          })}
+      </div>
+
+      {/* Main Screen Quick Navigation Hub */}
+      <nav className="home-hub-grid" aria-label="功能快速入口">
         <button
-          id="btn-poke-mascot"
+          id="hub-memoir"
           type="button"
-          className={`vignette-stage ${bouncing ? 'bouncing' : ''}`}
-          onClick={handleTapMascot}
-          style={{ color: activeTheme.mutedInkHex }}
+          className="hub-card"
+          onClick={() => onNavigate('memoir')}
         >
-          {pokeBurstKey > 0 && (
-            <span key={pokeBurstKey} className="poke-burst">
-              輕輕戳了一下！ ✨
-            </span>
-          )}
-          <img
-            src={illustration?.signed_image_url || '/images/default-vignette.png'}
-            alt="今日專屬手繪劇情插畫"
-            className="vignette-img"
-          />
-          <span className="poke-hint">
-            <Heart size={12} />
-            點一下角色戳戳對方{todayPokes > 0 ? ` · 今日已戳 ${todayPokes} 次` : ''}
+          <span className="hub-card-icon hub-icon-book">
+            <BookOpen size={19} />
           </span>
+          <span className="hub-card-title">年曆回憶錄</span>
+          <span className="hub-card-sub">翻頁看每月紀錄</span>
         </button>
 
-        <div className="quote-block">
-          <p className="quote-text">{displayQuote}</p>
-          <button
-            type="button"
-            className="quote-shuffle-btn"
-            style={{ color: activeTheme.mutedInkHex }}
-            onClick={handleShuffleQuote}
-          >
-            <RefreshCw size={12} />
-            換一句今日語錄
-          </button>
-        </div>
+        <button
+          id="hub-doodle"
+          type="button"
+          className="hub-card"
+          onClick={() => onNavigate('doodle')}
+        >
+          <span className="hub-card-icon hub-icon-doodle">
+            <PenTool size={19} />
+          </span>
+          <span className="hub-card-title">打氣便利貼</span>
+          <span className="hub-card-sub">手繪塗鴉給對方</span>
+        </button>
 
-        <div className="status-row">
-          {(viewMode === 'dual' || viewMode === 'me') && (
-            <span
-              className="status-badge"
-              style={{ borderColor: `${activeTheme.inkHex}33` }}
-            >
-              {profile.display_name} {myStatusMeta.emoji}{' '}
-              {profile.status_label || myStatusMeta.defaultLabel}
-            </span>
-          )}
-          {(viewMode === 'dual' || viewMode === 'partner') && partner && partnerStatusMeta && (
-            <span
-              className="status-badge"
-              style={{ borderColor: `${activeTheme.inkHex}33` }}
-            >
-              {partner.display_name} {partnerStatusMeta.emoji}{' '}
-              {partner.status_label || partnerStatusMeta.defaultLabel}
-            </span>
-          )}
-        </div>
-      </section>
+        <button
+          id="hub-settings"
+          type="button"
+          className="hub-card"
+          onClick={() => onNavigate('settings')}
+        >
+          <span className="hub-card-icon hub-icon-settings">
+            <Settings size={19} />
+          </span>
+          <span className="hub-card-title">設定</span>
+          <span className="hub-card-sub">連動・底色・紀念日</span>
+        </button>
+      </nav>
 
       {/* Latest Partner Cheer / Hand-drawn Sticky Note */}
-      {latestPartnerCheer && (
+      {partner && latestPartnerCheer && (
         <section className="sticky-note" aria-label="最新打氣便利貼">
           <div className="sticky-note-header">
             <span>
               {latestPartnerCheer.sender_id === profile.id
-                ? `我剛剛寫下的打氣`
-                : `來自 ${partner?.display_name ?? '夥伴'} 的便利貼`}
+                ? '我剛剛寫下的打氣'
+                : `來自 ${partner.display_name} 的便利貼`}
             </span>
             <span>
               {new Date(latestPartnerCheer.created_at).toLocaleTimeString('zh-TW', {
@@ -388,24 +625,11 @@ export function CalendarHomeView({
         <div className="section-header">
           <h2 className="section-title">
             <Sparkles size={16} />
-            快速切換狀態
+            快速切換我的狀態
           </h2>
-          <div style={{ display: 'flex', gap: 4 }}>
-            {(['dual', 'me', 'partner'] as ViewMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                className="privacy-pill"
-                style={{
-                  background: viewMode === mode ? '#1f1f1f' : '#fff',
-                  color: viewMode === mode ? '#fff' : undefined,
-                }}
-                onClick={() => onViewModeChange(mode)}
-              >
-                {mode === 'dual' ? '雙人' : mode === 'me' ? '僅我' : '僅TA'}
-              </button>
-            ))}
-          </div>
+          <span className="section-hint">
+            {partner ? `即時同步給 ${partner.display_name}` : '個人即時狀態'}
+          </span>
         </div>
 
         <div className="chip-group">
@@ -413,10 +637,10 @@ export function CalendarHomeView({
             <button
               key={s.code}
               type="button"
-              className={`chip ${profile.current_status === s.code ? 'active' : ''}`}
+              className={`chip ${myEffectiveStatus.code === s.code ? 'active' : ''}`}
               onClick={() => onStatusChange(s.code)}
             >
-              <span>{s.emoji}</span>
+              <StatusIcon code={s.code} size={14} />
               {s.defaultLabel}
             </button>
           ))}
@@ -448,12 +672,12 @@ export function CalendarHomeView({
         </form>
       </section>
 
-      {/* Custom Paper Color with WCAG Contrast */}
+      {/* Custom Calendar Card Paper Color */}
       <section className="section-card">
         <div className="section-header">
           <h2 className="section-title">
             <Palette size={16} />
-            自訂卡片底色
+            我的年曆卡片底色
           </h2>
           <span className="section-hint">自動 WCAG 墨水對比</span>
         </div>
@@ -469,7 +693,7 @@ export function CalendarHomeView({
                 className={`swatch-btn ${active ? 'active' : ''}`}
                 style={{ backgroundColor: preset.hex }}
                 title={preset.label}
-                aria-label={`選擇底色：${preset.label}`}
+                aria-label={`選擇卡片底色：${preset.label}`}
                 onClick={() => onBgColorChange(preset.hex)}
               />
             );
@@ -485,34 +709,30 @@ export function CalendarHomeView({
         </div>
       </section>
 
-      {/* Daily Highlights / Tasks (Pair & Private RLS) */}
+      {/* Daily Completed Wins (Sharing Feed) */}
       <section className="section-card">
         <div className="section-header">
-          <h2 className="section-title">今日完成小事</h2>
-          <button
-            type="button"
-            className="privacy-pill"
-            onClick={() => setNewTaskVis((v) => (v === 'pair' ? 'private' : 'pair'))}
-          >
-            {newTaskVis === 'pair' ? <Eye size={12} /> : <EyeOff size={12} />}
-            新增預設：{newTaskVis === 'pair' ? '雙方可見' : '僅自己'}
-          </button>
+          <h2 className="section-title">
+            <Award size={16} />
+            今日完成小事
+          </h2>
+          <span className="section-hint">分享今天做到的事</span>
         </div>
 
-        <form className="task-input-row" onSubmit={handleSubmitTask}>
+        <form className="task-input-row" onSubmit={handleSubmitWin}>
           <input
             type="text"
             className="input"
             maxLength={40}
-            placeholder="記下一件今天想完成的小事…"
-            value={newTaskTitle}
-            onChange={(e) => setNewTaskTitle(e.target.value)}
+            placeholder="分享一件今天做到的小事（例：早起喝溫水、交完報告）"
+            value={newWinTitle}
+            onChange={(e) => setNewWinTitle(e.target.value)}
           />
           <button
             type="submit"
             className="btn btn-primary"
             style={{ padding: '0 14px' }}
-            aria-label="新增小事"
+            aria-label="分享完成小事"
           >
             <Plus size={18} />
           </button>
@@ -520,29 +740,18 @@ export function CalendarHomeView({
 
         {tasks.length > 0 ? (
           <ul className="task-list">
-            {tasks.map((task) => (
-              <li key={task.id} className="task-item">
-                <button
-                  type="button"
-                  className={`task-check ${task.is_done ? 'done' : ''}`}
-                  aria-label={task.is_done ? '取消完成' : '標記完成'}
-                  onClick={() => onToggleTask(task.id, !task.is_done)}
-                >
-                  {task.is_done && <Check size={13} />}
-                </button>
-                <span className={`task-title ${task.is_done ? 'done' : ''}`}>{task.title}</span>
-                {task.visibility === 'private' && (
-                  <span className="privacy-pill">
-                    <EyeOff size={11} />
-                    私密
-                  </span>
-                )}
+            {tasks.map((win) => (
+              <li key={win.id} className="win-item">
+                <span className="win-badge" aria-hidden="true">
+                  <Award size={14} />
+                </span>
+                <span className="win-title">{win.title}</span>
                 <button
                   type="button"
                   className="btn-ghost"
                   style={{ padding: 4 }}
-                  aria-label="刪除小事"
-                  onClick={() => onDeleteTask(task.id)}
+                  aria-label="移除這則分享"
+                  onClick={() => onDeleteWin(win.id)}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -550,19 +759,19 @@ export function CalendarHomeView({
             ))}
           </ul>
         ) : (
-          <p className="section-hint">今天還沒有小事清單，寫一件簡單的小目標吧。</p>
+          <p className="section-hint">今天還沒有分享完成小事，記下一件值得誇獎自己的事吧。</p>
         )}
 
         {partner && partnerTasks.length > 0 && (
           <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span className="field-label">{partner.display_name} 的今日小事</span>
+            <span className="field-label">{partner.display_name} 今天做到的事</span>
             <ul className="task-list">
               {partnerTasks.map((t) => (
-                <li key={t.id} className="task-item" style={{ opacity: 0.9 }}>
-                  <span className={`task-check ${t.is_done ? 'done' : ''}`}>
-                    {t.is_done && <Check size={13} />}
+                <li key={t.id} className="win-item win-item-partner">
+                  <span className="win-badge win-badge-partner" aria-hidden="true">
+                    <Sparkles size={13} />
                   </span>
-                  <span className={`task-title ${t.is_done ? 'done' : ''}`}>{t.title}</span>
+                  <span className="win-title">{t.title}</span>
                 </li>
               ))}
             </ul>
@@ -574,14 +783,9 @@ export function CalendarHomeView({
       <section className="section-card">
         <div className="section-header">
           <h2 className="section-title">今日心情小記</h2>
-          <button
-            type="button"
-            className="privacy-pill"
-            onClick={() => setReflectionVis((v) => (v === 'pair' ? 'private' : 'pair'))}
-          >
-            {reflectionVis === 'pair' ? <Eye size={12} /> : <EyeOff size={12} />}
-            {reflectionVis === 'pair' ? '分享給夥伴' : '僅自己可見'}
-          </button>
+          <span className="section-hint">
+            {partner ? `與 ${partner.display_name} 共享` : '每日心情紀錄'}
+          </span>
         </div>
 
         <div className="chip-group">
@@ -592,7 +796,8 @@ export function CalendarHomeView({
               className={`chip ${moodDraft === m.code ? 'active' : ''}`}
               onClick={() => setMoodDraft(moodDraft === m.code ? null : m.code)}
             >
-              {m.emoji} {m.label}
+              <MoodIcon code={m.code} size={14} />
+              {m.label}
             </button>
           ))}
         </div>
@@ -600,7 +805,7 @@ export function CalendarHomeView({
         <textarea
           className="textarea"
           maxLength={500}
-          placeholder="記錄今天的小確幸或想說的話（設為私密時對方完全看不到）…"
+          placeholder="記下今天的小確幸或想分享的話…"
           value={reflectionDraft}
           onChange={(e) => setReflectionDraft(e.target.value)}
         />
@@ -617,8 +822,8 @@ export function CalendarHomeView({
         {partner && partnerEntry && (partnerEntry.mood || partnerEntry.reflection) && (
           <div className="cheer-history-item">
             <div className="cheer-meta">
-              <strong>{partner.display_name} 的今日分享</strong>
-              <span>{renderMoodLabel(partnerEntry)}</span>
+              <strong>{partner.display_name} 的今日心情</strong>
+              {renderMoodBadge(partnerEntry)}
             </div>
             {partnerEntry.reflection && (
               <p style={{ margin: 0, fontSize: 13.5 }}>{partnerEntry.reflection}</p>

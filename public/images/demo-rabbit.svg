@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 210" fill="none">
+  <!-- Cozy hand-drawn floppy-ear white rabbit holding a tiny notebook & leaf -->
+  <g stroke="#24211E" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Subtle floor shadow -->
+    <ellipse cx="120" cy="186" rx="64" ry="10" fill="#E4E9DF" stroke="none" opacity="0.7" />
+    <!-- Floating sage leaf & star -->
+    <path d="M188 64 C198 52 206 58 202 70 C197 76 188 72 188 64 Z" fill="#A9C7A3" stroke-width="2.4" />
+    <path d="M50 54 L50 44 M45 49 L55 49" stroke="#D97B93" stroke-width="2.4" />
+    <!-- Rabbit tall & floppy ears -->
+    <path d="M96 60 C84 22 104 16 112 52" fill="#FFFFFF" />
+    <path d="M100 52 C94 30 103 28 107 49" fill="#F7D5DC" stroke="none" />
+    <path d="M138 56 C158 26 178 46 164 82 C158 92 146 86 146 72" fill="#FFFFFF" />
+    <path d="M144 60 C156 42 167 52 158 76" fill="#F7D5DC" stroke="none" />
+    <!-- Body -->
+    <path d="M78 178 C72 146 80 118 96 110 L144 110 C160 118 168 146 162 178 C148 185 92 185 78 178 Z" fill="#FFFFFF" />
+    <!-- Sage cardigan collar -->
+    <path d="M92 114 Q120 132 148 114 L154 142 Q120 152 86 142 Z" fill="#CFE0C8" />
+    <!-- Head -->
+    <ellipse cx="120" cy="86" rx="44" ry="38" fill="#FFFFFF" />
+    <!-- Blush -->
+    <ellipse cx="92" cy="94" rx="7.5" ry="4.5" fill="#F4BDC9" stroke="none" opacity="0.85" />
+    <ellipse cx="148" cy="94" rx="7.5" ry="4.5" fill="#F4BDC9" stroke="none" opacity="0.85" />
+    <!-- Happy eyes & tiny nose -->
+    <path d="M98 83 Q103 78 108 83" stroke-width="2.8" />
+    <path d="M132 83 Q137 78 142 83" stroke-width="2.8" />
+    <path d="M117 90 L123 90 L120 93 Z" fill="#E07A8E" stroke="none" />
+    <path d="M115 96 Q120 100 125 96" stroke-width="2.5" />
+    <!-- Mini open notebook -->
+    <path d="M92 144 L120 149 L148 144 L145 170 L120 174 L95 170 Z" fill="#FFF7E2" />
+    <path d="M120 149 L120 174" stroke-width="2.2" />
+    <!-- Paws -->
+    <ellipse cx="93" cy="154" rx="8" ry="6.5" fill="#FFFFFF" />
+    <ellipse cx="147" cy="154" rx="8" ry="6.5" fill="#FFFFFF" />
+  </g>
+</svg>

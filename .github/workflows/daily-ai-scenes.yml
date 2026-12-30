@@ -1,0 +1,40 @@
+name: Nightly AI Daily Scene Pre-Generator
+
+on:
+  schedule:
+    # Runs every day at 14:00 UTC (22:00 Asia/Taipei) to prepare tomorrow's independent solo transparent scenes
+    - cron: '0 14 * * *'
+  workflow_dispatch:
+    inputs:
+      entry_date:
+        description: 'Optional target YYYY-MM-DD (defaults to tomorrow in Asia/Taipei)'
+        required: false
+        type: string
+
+jobs:
+  pregenerate-scenes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger schedule-tomorrow-scenes Edge Function
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          ENTRY_DATE: ${{ inputs.entry_date }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Missing SUPABASE_URL or CRON_SECRET repository secrets."
+            exit 1
+          fi
+          BODY="{}"
+          if [ -n "$ENTRY_DATE" ]; then
+            if ! [[ "$ENTRY_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+              echo "Invalid entry_date format (expected YYYY-MM-DD): $ENTRY_DATE"
+              exit 1
+            fi
+            BODY="{\"entry_date\":\"$ENTRY_DATE\"}"
+          fi
+          curl --fail-with-body -sS -X POST \
+            "${SUPABASE_URL}/functions/v1/schedule-tomorrow-scenes" \
+            -H "Content-Type: application/json" \
+            -H "x-cron-secret: ${CRON_SECRET}" \
+            -d "$BODY"

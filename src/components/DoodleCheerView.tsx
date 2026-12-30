@@ -1,4 +1,4 @@
-import { Loader2, PenTool, Send, Trash2, Undo2 } from 'lucide-react';
+import { ArrowLeft, Loader2, PenTool, Send, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { DuoWorkspaceState } from '../services/duoService';
 
@@ -25,6 +25,7 @@ const STROKE_WIDTHS = [3, 5, 8] as const;
 
 interface DoodleCheerViewProps {
   workspace: DuoWorkspaceState;
+  onBack: () => void;
   onSendCheer: (params: {
     cheerText: string;
     doodleBlob: Blob | null;
@@ -72,7 +73,7 @@ function drawStrokesOnContext(
   }
 }
 
-export function DoodleCheerView({ workspace, onSendCheer }: DoodleCheerViewProps) {
+export function DoodleCheerView({ workspace, onBack, onSendCheer }: DoodleCheerViewProps) {
   const [cheerText, setCheerText] = useState('');
   const [activeColor, setActiveColor] = useState<string>(INK_PALETTE[0].hex);
   const [strokeWidth, setStrokeWidth] = useState<number>(5);
@@ -186,9 +187,17 @@ export function DoodleCheerView({ workspace, onSendCheer }: DoodleCheerViewProps
   const todayCheers = workspace.interactions.filter(
     (i) => i.kind === 'cheer_text' || i.kind === 'cheer_doodle',
   );
+  const canSendCheer = Boolean(workspace.partner);
 
   return (
     <div className="page-scroll">
+      <div className="subpage-nav">
+        <button type="button" className="back-btn" onClick={onBack}>
+          <ArrowLeft size={16} />
+          返回今日年曆
+        </button>
+      </div>
+
       <header className="top-bar">
         <div>
           <h1 className="brand-title">
@@ -200,6 +209,12 @@ export function DoodleCheerView({ workspace, onSendCheer }: DoodleCheerViewProps
           </p>
         </div>
       </header>
+
+      {!canSendCheer && (
+        <div className="error-box">
+          目前為單人模式，請先返回主畫面進入「設定」完成雙人連動，即可傳送手繪便利貼給對方。
+        </div>
+      )}
 
       <section className="section-card">
         <div className="field">
@@ -242,7 +257,7 @@ export function DoodleCheerView({ workspace, onSendCheer }: DoodleCheerViewProps
                 fontSize: 13.5,
               }}
             >
-              在這裡自由塗鴉，會匯出成透明手繪便利貼 ✨
+              在這裡自由塗鴉，會匯出成透明手繪便利貼
             </span>
           )}
         </div>
@@ -314,7 +329,7 @@ export function DoodleCheerView({ workspace, onSendCheer }: DoodleCheerViewProps
           id="btn-send-doodle"
           type="button"
           className="btn btn-primary"
-          disabled={sending || (!cheerText.trim() && strokes.length === 0)}
+          disabled={!canSendCheer || sending || (!cheerText.trim() && strokes.length === 0)}
           onClick={handleSubmit}
         >
           {sending ? <Loader2 size={16} className="spin" /> : <Send size={16} />}

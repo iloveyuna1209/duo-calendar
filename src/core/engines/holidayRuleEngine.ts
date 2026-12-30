@@ -1,8 +1,9 @@
 import {
   DEFAULT_PAPER_THEME,
+  parseIsoDateLocal,
+  type AnniversaryItem,
   type CalendarRule,
   type QuoteEntry,
-  type QuoteStyle,
   type ThemeRuleEntry,
   type ThemeTokens,
 } from '../models';
@@ -14,6 +15,7 @@ export interface ResolveThemeInput {
   date: Date;
   catalog: readonly ThemeRuleEntry[];
   userForceOverride?: ThemeTokens | null;
+  anniversaries?: readonly AnniversaryItem[];
   pairAnniversary?: Date | null;
   myBirthday?: Date | null;
   partnerBirthday?: Date | null;
@@ -55,20 +57,32 @@ function matchesCalendarRule(
   return false;
 }
 
+export function findMatchingAnniversaries(
+  date: Date,
+  anniversaries?: readonly AnniversaryItem[],
+): AnniversaryItem[] {
+  if (!anniversaries || anniversaries.length === 0) return [];
+  return anniversaries.filter((item) =>
+    sameMonthDay(date, parseIsoDateLocal(item.anniversary_date)),
+  );
+}
+
 /**
  * Resolves active calendar theme by priority:
  * 1. userForceOverride
- * 2. pairAnniversary / myBirthday / partnerBirthday
- * 3. public holiday (Gregorian / Lunar)
- * 4. linkedDays milestone (7 / 30 / 100 / 365)
- * 5. userCustomBgHex (with automatic WCAG ink contrast)
- * 6. default_paper
+ * 2. custom anniversaries (supports multiple) / legacy pairAnniversary
+ * 3. myBirthday / partnerBirthday
+ * 4. public holiday (Gregorian / Lunar)
+ * 5. linkedDays milestone (7 / 30 / 100 / 365)
+ * 6. userCustomBgHex (with automatic WCAG ink contrast)
+ * 7. default_paper
  */
 export function resolveTheme(input: ResolveThemeInput): ThemeTokens {
   const {
     date,
     catalog,
     userForceOverride,
+    anniversaries,
     pairAnniversary,
     myBirthday,
     partnerBirthday,
@@ -77,6 +91,30 @@ export function resolveTheme(input: ResolveThemeInput): ThemeTokens {
   } = input;
 
   if (userForceOverride) return userForceOverride;
+
+  const matchedAnnivs = findMatchingAnniversaries(date, anniversaries);
+  if (matchedAnnivs.length > 0) {
+    const primary = matchedAnnivs[0];
+    const parsed = parseIsoDateLocal(primary.anniversary_date);
+    const years = parsed ? date.getFullYear() - parsed.getFullYear() : 0;
+    const label =
+      matchedAnnivs.length > 1
+        ? `${primary.title} 等 ${matchedAnnivs.length} 個紀念日`
+        : years > 0
+          ? `${primary.title} · ${years}週年`
+          : primary.title;
+    return {
+      id: 'pair_anniversary',
+      name: label,
+      bgHex: '#FFF2F4',
+      bgGradientEndHex: '#FBE0E6',
+      inkHex: '#3A1F28',
+      mutedInkHex: '#825B67',
+      accentHex: '#D95D7E',
+      frameStyle: 'anniversary_ribbon',
+      holidayTag: 'anniversary',
+    };
+  }
 
   if (sameMonthDay(date, pairAnniversary)) {
     return {
@@ -151,33 +189,37 @@ export function resolveTheme(input: ResolveThemeInput): ThemeTokens {
 }
 
 /**
- * Deterministic daily quote picker supporting seasonal holiday match + style preference.
+ * Deterministic daily quote picker (no user style filter, no manual shuffle).
+ * Uses dateIso (+ optional scopeSeed such as roomId) so both partners and the
+ * nightly pre-generation cron pick the exact same quote for a given day.
  */
 export function selectDailyQuote(options: {
   dateIso: string;
   quotes: readonly QuoteEntry[];
-  style: QuoteStyle;
   holidayTag?: string | null;
-  offset?: number;
+  scopeSeed?: string;
 }): QuoteEntry {
-  const { dateIso, quotes, style, holidayTag, offset = 0 } = options;
+  const { dateIso, quotes, holidayTag, scopeSeed = '' } = options;
 
-  if (holidayTag && offset === 0) {
-    const seasonal = quotes.find((q) => q.holiday_tag === holidayTag);
-    if (seasonal) return seasonal;
+  if (holidayTag) {
+    const seasonalMatches = quotes.filter((q) => q.holiday_tag === holidayTag);
+    if (seasonalMatches.length > 0) {
+      const seedStr = `${dateIso}:${scopeSeed}:${holidayTag}`;
+      let h = 0;
+      for (let i = 0; i < seedStr.length; i += 1) {
+        h = (h * 31 + seedStr.charCodeAt(i)) >>> 0;
+      }
+      return seasonalMatches[h % seasonalMatches.length];
+    }
   }
 
-  const filtered = quotes.filter((q) => {
-    if (q.category === 'seasonal') return false;
-    if (style === 'mixed') return true;
-    return q.category === style;
-  });
+  const generalPool = quotes.filter((q) => q.category !== 'seasonal');
+  const pool = generalPool.length > 0 ? generalPool : quotes;
 
-  const pool = filtered.length > 0 ? filtered : quotes;
+  const seedStr = scopeSeed ? `${dateIso}:${scopeSeed}` : dateIso;
   let hash = 0;
-  for (let i = 0; i < dateIso.length; i += 1) {
-    hash = (hash * 31 + dateIso.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < seedStr.length; i += 1) {
+    hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
   }
-  const index = (hash + Math.abs(offset)) % pool.length;
-  return pool[index];
+  return pool[hash % pool.length];
 }
