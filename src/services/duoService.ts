@@ -15,6 +15,20 @@ import type {
 } from '../core/models';
 import { DEFAULT_MEMOIR_COVER_DESIGN, formatLocalIsoDate } from '../core/models';
 import { supabase } from './supabaseClient';
+import quotesPunJson from '../data/quotes_pun.json';
+
+const PUN_QUOTE_SET = new Set<string>(
+  (quotesPunJson as Array<{ text: string }>).map((q) => q.text),
+);
+
+export interface TomorrowIllustrationStatus {
+  entryDate: string;
+  exists: boolean;
+  rerollCount: number;
+  holidayTag: string | null;
+  quoteCategory: 'motivation_warm' | 'pun' | 'seasonal' | null;
+  quoteText: string | null;
+}
 
 export interface DuoWorkspaceState {
   profile: UserProfile;
@@ -861,6 +875,100 @@ export async function deleteRoomAnniversary(anniversaryId: string): Promise<void
     .delete()
     .eq('id', anniversaryId);
   if (error) throw new Error(error.message);
+}
+
+export function getTomorrowIsoLocal(now: Date = new Date()): string {
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return formatLocalIsoDate(tomorrow);
+}
+
+export async function fetchTomorrowIllustrationStatus(
+  userId: string,
+): Promise<TomorrowIllustrationStatus> {
+  const entryDate = getTomorrowIsoLocal();
+  if (!supabase) {
+    return {
+      entryDate,
+      exists: false,
+      rerollCount: 0,
+      holidayTag: null,
+      quoteCategory: null,
+      quoteText: null,
+    };
+  }
+
+  const { data } = await supabase
+    .from('daily_illustrations')
+    .select('id, status, reroll_count, holiday_tag, quote_text_snapshot')
+    .eq('owner_id', userId)
+    .eq('entry_date', entryDate)
+    .eq('illustration_variant', 'solo')
+    .maybeSingle();
+
+  if (!data || data.status !== 'approved') {
+    return {
+      entryDate,
+      exists: false,
+      rerollCount: 0,
+      holidayTag: null,
+      quoteCategory: null,
+      quoteText: null,
+    };
+  }
+
+  const quoteText = (data.quote_text_snapshot as string | null) ?? null;
+  const holidayTag = (data.holiday_tag as string | null) ?? null;
+  const quoteCategory: TomorrowIllustrationStatus['quoteCategory'] = holidayTag
+    ? 'seasonal'
+    : quoteText && PUN_QUOTE_SET.has(quoteText)
+      ? 'pun'
+      : 'motivation_warm';
+
+  return {
+    entryDate,
+    exists: true,
+    rerollCount: Number(data.reroll_count ?? 0),
+    holidayTag,
+    quoteCategory,
+    quoteText,
+  };
+}
+
+export async function invokeRerollTomorrowIllustration(): Promise<{
+  entry_date: string;
+  quote_text: string;
+  holiday_tag: string | null;
+  quote_category: 'motivation_warm' | 'pun' | 'seasonal';
+  reroll_count: number;
+}> {
+  if (!supabase) throw new Error('請先登入雲端帳號後再使用重繪功能');
+  const { data, error } = await supabase.functions.invoke('schedule-tomorrow-scenes', {
+    body: { action: 'reroll_tomorrow' },
+  });
+
+  if (error) {
+    // Extract exact server error JSON message when Edge Function responds with 4xx/5xx
+    let serverMsg: string | null = null;
+    try {
+      const ctx = (error as unknown as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const parsed = (await ctx.json()) as { error?: string };
+        if (parsed?.error) serverMsg = parsed.error;
+      }
+    } catch {
+      // ignore parse failure
+    }
+    throw new Error(serverMsg || error.message);
+  }
+
+  if (data?.error) throw new Error(String(data.error));
+  return data as {
+    entry_date: string;
+    quote_text: string;
+    holiday_tag: string | null;
+    quote_category: 'motivation_warm' | 'pun' | 'seasonal';
+    reroll_count: number;
+  };
 }
 
 export async function uploadDoodleAndSend(params: {

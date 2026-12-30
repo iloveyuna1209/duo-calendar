@@ -14,6 +14,7 @@ import {
   MessageSquareQuote,
   PaintBucket,
   Plus,
+  RefreshCw,
   RotateCcw,
   Send,
   Settings,
@@ -27,7 +28,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { computeLinkedDays, nextMilestone } from '../core/engines/linkedDaysCalculator';
 import { parseIsoDateLocal, PRESET_APP_BG_COLORS, type QuoteStyle } from '../core/models';
 import { processIllustrationCutoutBlob } from '../core/renderer/floodFillCutout';
-import type { DuoWorkspaceState } from '../services/duoService';
+import {
+  fetchTomorrowIllustrationStatus,
+  getTomorrowIsoLocal,
+  invokeRerollTomorrowIllustration,
+  type DuoWorkspaceState,
+  type TomorrowIllustrationStatus,
+} from '../services/duoService';
 import {
   disableWebPush,
   enableWebPush,
@@ -129,9 +136,46 @@ export function SettingsView({
   );
   const reminderEnabled = profile.daily_reminder_enabled ?? true;
 
+  // Tomorrow pre-generated illustration status (22:00 cutoff guard + 1x/day manual reroll)
+  const [tomorrowStatus, setTomorrowStatus] = useState<TomorrowIllustrationStatus | null>(null);
+  const [rerollingTomorrow, setRerollingTomorrow] = useState(false);
+
   useEffect(() => {
     getWebPushStatus().then(setPushStatus);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const nowDate = new Date();
+    const tomorrowIso = getTomorrowIsoLocal(nowDate);
+    if (isDemoMode) {
+      // Simulate post-22:00 pre-generated state in demo mode when local clock >= 22:00
+      const afterCutoff = nowDate.getHours() >= 22;
+      setTomorrowStatus({
+        entryDate: tomorrowIso,
+        exists: afterCutoff,
+        rerollCount: 0,
+        holidayTag: null,
+        quoteCategory: afterCutoff ? (profile.quote_style === 'pun' ? 'pun' : 'motivation_warm') : null,
+        quoteText: null,
+      });
+      return () => {
+        active = false;
+      };
+    }
+    fetchTomorrowIllustrationStatus(profile.id)
+      .then((st) => {
+        if (active) setTomorrowStatus(st);
+      })
+      .catch(() => {
+        // ignore transient lookup failure
+      });
+    return () => {
+      active = false;
+    };
+    // Intentionally load on profile.id / demo mode switch (not on quote_style change, so we detect mismatch!)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.id, isDemoMode]);
 
   useEffect(() => {
     setReminderTimeDraft(profile.daily_reminder_time || '08:30');
@@ -318,14 +362,78 @@ export function SettingsView({
 
   const activeQuoteStyle: QuoteStyle = profile.quote_style === 'pun' ? 'pun' : 'motivation_warm';
 
+  const { tomorrowLabel, dayAfterLabel, isAfter22Local } = useMemo(() => {
+    const dTomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const dAfter = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
+    const fmt = (d: Date) =>
+      `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+    return {
+      tomorrowLabel: fmt(dTomorrow),
+      dayAfterLabel: fmt(dAfter),
+      isAfter22Local: now.getHours() >= 22,
+    };
+  }, [now]);
+
+  const tomorrowStyleMismatch = Boolean(
+    tomorrowStatus?.exists &&
+      !tomorrowStatus.holidayTag &&
+      tomorrowStatus.quoteCategory &&
+      tomorrowStatus.quoteCategory !== activeQuoteStyle,
+  );
+
   const handleSelectQuoteStyle = async (style: QuoteStyle) => {
     if (style === activeQuoteStyle) return;
     await onUpdateProfile({ quote_style: style });
-    onNotify(
-      style === 'pun'
-        ? '已切換為「幹話語錄」（隔日起每日語錄與 AI 插畫自動套用）'
-        : '已切換為「暖心語錄」（隔日起每日語錄與 AI 插畫自動套用）',
-    );
+    const label = style === 'pun' ? '幹話語錄' : '暖心語錄';
+    if (tomorrowStatus?.exists && !tomorrowStatus.holidayTag && tomorrowStatus.quoteCategory !== style) {
+      onNotify(
+        `已切換為「${label}」（明日 ${tomorrowLabel} 插畫已畫好，預設 ${dayAfterLabel} 生效；可點下方重繪套用到明天）`,
+      );
+    } else if (isAfter22Local && !tomorrowStatus?.exists) {
+      onNotify(`已切換為「${label}」（今晚 22:00 排程後的新一日插畫將自動套用）`);
+    } else {
+      onNotify(`已切換為「${label}」（將於明天 ${tomorrowLabel} 起自動套用）`);
+    }
+  };
+
+  const handleRerollTomorrow = async () => {
+    if (rerollingTomorrow) return;
+    if (isDemoMode) {
+      setRerollingTomorrow(true);
+      await new Promise((r) => setTimeout(r, 600));
+      setTomorrowStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              quoteCategory: activeQuoteStyle,
+              rerollCount: 1,
+            }
+          : prev,
+      );
+      setRerollingTomorrow(false);
+      onNotify(`（單機示範）已重繪明日（${tomorrowLabel}）插畫並套用新風格！`);
+      return;
+    }
+
+    setRerollingTomorrow(true);
+    try {
+      const res = await invokeRerollTomorrowIllustration();
+      setTomorrowStatus({
+        entryDate: res.entry_date,
+        exists: true,
+        rerollCount: res.reroll_count,
+        holidayTag: res.holiday_tag,
+        quoteCategory: res.quote_category,
+        quoteText: res.quote_text,
+      });
+      onNotify(`已依新風格重新繪製明日（${tomorrowLabel}）插畫！`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+      // Refresh latest status in case quota was already consumed on another device
+      fetchTomorrowIllustrationStatus(profile.id).then(setTomorrowStatus).catch(() => {});
+    } finally {
+      setRerollingTomorrow(false);
+    }
   };
 
   const handleSavePersonal = async () => {
@@ -524,8 +632,60 @@ export function SettingsView({
         </div>
 
         <p className="section-hint" style={{ marginTop: 6 }}>
-          兩種風格皆保有特殊節日、生日與專屬紀念日限定語錄（70 句）與不重複輪播機制；切換後隔日起的自動繪製插畫與語錄將依所選風格呈現。
+          兩種風格皆保有特殊節日、生日與專屬紀念日限定語錄（70 句）與不重複輪播機制；每日 22:00 系統會自動繪製隔日插畫。
         </p>
+
+        {/* 22:00 Cutoff Status & Optional 1x/day Manual Reroll */}
+        {tomorrowStyleMismatch && tomorrowStatus ? (
+          <div className="cutoff-notice-box">
+            <div className="cutoff-notice-text">
+              {tomorrowStatus.rerollCount < 1 ? (
+                <>
+                  明日（{tomorrowLabel}）插畫已於 22:00 依「
+                  {tomorrowStatus.quoteCategory === 'pun' ? '幹話語錄' : '暖心語錄'}
+                  」繪製完成，預設將於後天（{dayAfterLabel}）起切換為「
+                  {activeQuoteStyle === 'pun' ? '幹話語錄' : '暖心語錄'}」。
+                </>
+              ) : (
+                <>
+                  今日的明日插畫重繪額度（1 次）已用完，本次切換將於後天（{dayAfterLabel}）起自動生效。
+                </>
+              )}
+            </div>
+
+            {tomorrowStatus.rerollCount < 1 && (
+              <button
+                type="button"
+                className="btn btn-accent"
+                style={{ marginTop: 8 }}
+                disabled={rerollingTomorrow}
+                onClick={handleRerollTomorrow}
+              >
+                {rerollingTomorrow ? (
+                  <Loader2 size={15} className="spin" />
+                ) : (
+                  <RefreshCw size={15} />
+                )}
+                {rerollingTomorrow
+                  ? '正在重新繪製明日插畫…'
+                  : `立即重繪明日（${tomorrowLabel}）插畫（每日限 1 次）`}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="cutoff-status-line">
+            <Clock size={13} />
+            <span>
+              {tomorrowStatus?.exists
+                ? tomorrowStatus.holidayTag
+                  ? `明日（${tomorrowLabel}）為特殊節日／紀念日，已依節日限定語錄繪製完成；平日將套用「${activeQuoteStyle === 'pun' ? '幹話語錄' : '暖心語錄'}」。`
+                  : `明日（${tomorrowLabel}）插畫已繪製完成，已符合目前的「${activeQuoteStyle === 'pun' ? '幹話語錄' : '暖心語錄'}」風格。`
+                : isAfter22Local
+                  ? `若明日（${tomorrowLabel}）排程已完成，變更將於後天（${dayAfterLabel}）起生效。`
+                  : `現在切換將於明天（${tomorrowLabel}）自動生效（每晚 22:00 截單生圖）。`}
+            </span>
+          </div>
+        )}
       </section>
 
       {/* Application Background Color Selector */}

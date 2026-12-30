@@ -5,6 +5,7 @@ import {
   decodeBase64ToBytes,
   encodeBytesToBase64,
   getServiceClient,
+  requireAuthUser,
 } from "../_shared/supabase.ts";
 
 /**
@@ -405,40 +406,234 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    // empty body ok
+  }
+
   const cronSecret = Deno.env.get("CRON_SECRET");
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   const reqCronHeader = req.headers.get("x-cron-secret");
   const reqAuth = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
 
-  const isAuthorized =
-    (cronSecret && reqCronHeader === cronSecret) ||
-    (serviceKey && reqAuth === serviceKey);
-  if (!isAuthorized) {
-    return errorResponse("Unauthorized scheduler request", 401);
-  }
+  const isCronAuthorized =
+    Boolean(cronSecret && reqCronHeader === cronSecret) ||
+    Boolean(serviceKey && reqAuth === serviceKey);
 
   const apiKey = Deno.env.get("GEMINI_API_KEY");
   if (!apiKey) return errorResponse("GEMINI_API_KEY not configured", 500);
 
+  const supabase = getServiceClient();
+
+  // Path A: Authenticated user-initiated manual reroll for TOMORROW (strictly capped at 1/day)
+  if (!isCronAuthorized && body?.action === "reroll_tomorrow") {
+    const authUser = await requireAuthUser(req);
+    if (!authUser) {
+      return errorResponse("請先登入後再重繪明日插畫", 401);
+    }
+
+    const entryDate = getTomorrowIso("Asia/Taipei");
+    const { data: existing } = await supabase
+      .from("daily_illustrations")
+      .select("id, status, reroll_count, quote_text_snapshot")
+      .eq("owner_id", authUser.id)
+      .eq("entry_date", entryDate)
+      .eq("illustration_variant", "solo")
+      .maybeSingle();
+
+    if (!existing || existing.status !== "approved") {
+      return errorResponse(
+        "明日插畫尚未排程繪製，已套用新設定，將於今晚 22:00 自動生成！",
+        400,
+      );
+    }
+
+    // Atomic conditional claim: guarantees concurrent clicks can NEVER exceed 1 reroll/day
+    const { data: claimed, error: claimErr } = await supabase
+      .from("daily_illustrations")
+      .update({ reroll_count: 1 })
+      .eq("id", existing.id)
+      .eq("owner_id", authUser.id)
+      .lt("reroll_count", 1)
+      .select("id")
+      .maybeSingle();
+
+    if (claimErr) {
+      return errorResponse(`重繪鎖定失敗：${claimErr.message}`, 500);
+    }
+    if (!claimed) {
+      return errorResponse(
+        "今日的明日插畫重繪額度（1 次）已用完，本次設定將於後天起自動生效。",
+        429,
+      );
+    }
+
+    try {
+      const [{ data: profile }, { data: quotesData }, { data: memberships }, { data: personalAnnivs }] =
+        await Promise.all([
+          supabase
+            .from("profiles")
+            .select("id, birthday, quote_style, character_sheet_url, raw_cutout_url, character_prompt_desc")
+            .eq("id", authUser.id)
+            .single(),
+          supabase
+            .from("quotes")
+            .select("id, category, text, holiday_tag")
+            .eq("is_active", true)
+            .order("text", { ascending: true }),
+          supabase
+            .from("room_members")
+            .select("room_id, rooms(id, status, anniversary_date)")
+            .eq("user_id", authUser.id),
+          supabase
+            .from("room_anniversaries")
+            .select("anniversary_date")
+            .eq("owner_id", authUser.id),
+        ]);
+
+      if (!profile) {
+        throw new Error("找不到使用者個人資料");
+      }
+
+      const activeRoom = (memberships ?? [])
+        .map(
+          (m) =>
+            m.rooms as unknown as {
+              id: string;
+              status: string;
+              anniversary_date: string | null;
+            } | null,
+        )
+        .find((r) => r && r.status !== "archived");
+
+      const roomAnnivs = activeRoom
+        ? (
+            await supabase
+              .from("room_anniversaries")
+              .select("anniversary_date")
+              .eq("room_id", activeRoom.id)
+          ).data ?? []
+        : [];
+
+      const allAnnivs = [
+        ...(personalAnnivs ?? []),
+        ...roomAnnivs,
+        ...(activeRoom?.anniversary_date
+          ? [{ anniversary_date: activeRoom.anniversary_date }]
+          : []),
+      ];
+
+      const holidayTag = resolveHolidayTag({
+        dateIso: entryDate,
+        anniversaries: allAnnivs,
+        birthday: profile.birthday,
+      });
+
+      const [{ data: recentIllus }, seasonalHistoryRes] = await Promise.all([
+        supabase
+          .from("daily_illustrations")
+          .select("quote_text_snapshot")
+          .eq("owner_id", profile.id)
+          .neq("entry_date", entryDate)
+          .order("entry_date", { ascending: false })
+          .limit(180),
+        holidayTag
+          ? supabase
+              .from("daily_illustrations")
+              .select("quote_text_snapshot")
+              .eq("owner_id", profile.id)
+              .eq("holiday_tag", holidayTag)
+              .neq("entry_date", entryDate)
+              .order("entry_date", { ascending: false })
+              .limit(6)
+          : Promise.resolve({ data: [] as Array<{ quote_text_snapshot: string | null }> }),
+      ]);
+
+      const recentQuoteTexts = new Set<string>(
+        [...(recentIllus ?? []), ...(seasonalHistoryRes.data ?? [])]
+          .map((r) => r.quote_text_snapshot)
+          .filter((t): t is string => Boolean(t)),
+      );
+      if (existing.quote_text_snapshot) {
+        recentQuoteTexts.add(existing.quote_text_snapshot);
+      }
+
+      const pickedQuote = pickQuote(
+        quotesData ?? [],
+        entryDate,
+        holidayTag,
+        profile.id,
+        recentQuoteTexts,
+        profile.quote_style,
+      );
+      const sheetPath = profile.character_sheet_url ?? profile.raw_cutout_url;
+
+      const soloRes = await generateAndStoreSoloTransparentScene({
+        supabase,
+        apiKey,
+        entryDate,
+        ownerId: profile.id,
+        quoteId: pickedQuote.id,
+        quoteText: pickedQuote.text,
+        holidayTag,
+        quoteStyle: profile.quote_style,
+        sheetPath,
+        characterPromptDesc: profile.character_prompt_desc ?? null,
+        forceOverwrite: true,
+      });
+
+      if (soloRes.error) {
+        throw new Error(soloRes.error);
+      }
+
+      const resolvedCategory = holidayTag
+        ? "seasonal"
+        : profile.quote_style === "pun"
+          ? "pun"
+          : "motivation_warm";
+
+      return jsonResponse({
+        ok: true,
+        entry_date: entryDate,
+        quote_text: pickedQuote.text,
+        holiday_tag: holidayTag,
+        quote_category: resolvedCategory,
+        reroll_count: 1,
+      });
+    } catch (err) {
+      // Roll back claimed quota on transient generation failure so user doesn't lose their 1 attempt
+      await supabase
+        .from("daily_illustrations")
+        .update({ reroll_count: 0 })
+        .eq("id", existing.id)
+        .eq("owner_id", authUser.id);
+      return errorResponse(
+        `明日插畫重繪失敗，已返還今日重繪次數：${err instanceof Error ? err.message : String(err)}`,
+        500,
+      );
+    }
+  }
+
+  // Path B: Cron / Service-Role scheduled batch execution
+  if (!isCronAuthorized) {
+    return errorResponse("Unauthorized scheduler request", 401);
+  }
+
   let targetDateOverride: string | null = null;
   let targetUserId: string | null = null;
   let forceOverwrite = false;
-  try {
-    const body = await req.json();
-    if (typeof body?.entry_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.entry_date)) {
-      targetDateOverride = body.entry_date;
-    }
-    if (typeof body?.user_id === "string" && body.user_id.trim().length > 0) {
-      targetUserId = body.user_id.trim();
-    }
-    if (body?.force_overwrite === true) {
-      forceOverwrite = true;
-    }
-  } catch {
-    // empty body ok
+  if (typeof body?.entry_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.entry_date)) {
+    targetDateOverride = body.entry_date;
+  }
+  if (typeof body?.user_id === "string" && body.user_id.trim().length > 0) {
+    targetUserId = body.user_id.trim();
+  }
+  if (body?.force_overwrite === true) {
+    forceOverwrite = true;
   }
 
-  const supabase = getServiceClient();
   const entryDate = targetDateOverride ?? getTomorrowIso("Asia/Taipei");
 
   const { data: quotesData } = await supabase
