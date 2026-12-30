@@ -15,3 +15,7 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# Supabase CLI temp metadata
+supabase/.temp/
+backend/supabase/.temp/

@@ -24,7 +24,7 @@ import {
  */
 
 const DIRECTOR_MODEL =
-  Deno.env.get("GEMINI_DIRECTOR_MODEL") ?? "gemini-2.5-flash";
+  Deno.env.get("GEMINI_DIRECTOR_MODEL") ?? "gemini-3.8-flash";
 const IMAGE_MODEL =
   Deno.env.get("GEMINI_IMAGE_MODEL") ?? "gemini-nano-banana-3";
 

@@ -1,9 +1,10 @@
-name: Nightly AI Daily Scene Pre-Generator
+name: Manual AI Daily Scene Pre-Generator
+
+# Note: Daily automated scheduling (22:00 Asia/Taipei) runs natively inside Supabase
+# via pg_cron + pg_net + Vault (see backend/supabase/migrations/0008_setup_pg_cron_vault_scheduler.sql).
+# Keep this workflow for optional on-demand manual runs from GitHub Actions UI.
 
 on:
-  schedule:
-    # Runs every day at 14:00 UTC (22:00 Asia/Taipei) to prepare tomorrow's independent solo transparent scenes
-    - cron: '0 14 * * *'
   workflow_dispatch:
     inputs:
       entry_date:
