@@ -43,6 +43,21 @@ declare module "npm:fast-png@6.2.0" {
   export function encode(png: EncodePngInput): Uint8Array;
 }
 
+declare module "npm:jpeg-js@0.4.4" {
+  interface DecodedJpeg {
+    width: number;
+    height: number;
+    data: Uint8Array;
+  }
+  const jpeg: {
+    decode(
+      data: Uint8Array,
+      opts?: { useTArray?: boolean; formatAsRGBA?: boolean },
+    ): DecodedJpeg;
+  };
+  export default jpeg;
+}
+
 declare module "npm:web-push@3.6.7" {
   interface PushSubscriptionKeys {
     p256dh: string;

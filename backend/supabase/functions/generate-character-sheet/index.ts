@@ -1,4 +1,5 @@
 import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
+import { removeOuterWhiteFromImage } from "../_shared/cutout.ts";
 import {
   decodeBase64ToBytes,
   encodeBytesToBase64,
@@ -97,7 +98,17 @@ Deno.serve(async (req) => {
       return errorResponse("Gemini returned no image data", 502);
     }
 
-    const sheetBytes = decodeBase64ToBytes(imgPart.inlineData.data);
+    const rawSheetBytes = decodeBase64ToBytes(imgPart.inlineData.data);
+    let sheetBytes = rawSheetBytes;
+    try {
+      sheetBytes = removeOuterWhiteFromImage(rawSheetBytes, {
+        whiteThreshold: 232,
+        softFeatherRange: 20,
+        cropPadding: 12,
+      });
+    } catch (cutoutErr) {
+      console.error("Character sheet cutout fallback:", cutoutErr);
+    }
     const sheetPath = `${user.id}/character_sheet_${Date.now()}.png`;
 
     const { error: uploadErr } = await supabase.storage

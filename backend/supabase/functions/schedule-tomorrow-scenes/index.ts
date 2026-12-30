@@ -1,5 +1,5 @@
 import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
-import { removeOuterWhiteFromPng } from "../_shared/cutout.ts";
+import { removeOuterWhiteFromImage } from "../_shared/cutout.ts";
 import { resolveLunarHolidayTag } from "../_shared/lunar.ts";
 import {
   decodeBase64ToBytes,
@@ -260,28 +260,35 @@ Style & Technical Constraints:
 
   const rawBytes = decodeBase64ToBytes(imgPart.inlineData.data);
 
-  // Automatic exterior-white Flood-Fill transparent cutout
+  // Automatic exterior-white Flood-Fill transparent cutout (handles JPEG & PNG from Gemini)
   let processedBytes = rawBytes;
+  let cutoutApplied = false;
   try {
-    processedBytes = removeOuterWhiteFromPng(rawBytes, {
-      whiteThreshold: 236,
-      softFeatherRange: 18,
+    processedBytes = removeOuterWhiteFromImage(rawBytes, {
+      whiteThreshold: 232,
+      softFeatherRange: 20,
       cropPadding: 12,
     });
+    cutoutApplied = true;
   } catch (cutoutErr) {
-    console.warn("Cutout fallback to raw PNG:", cutoutErr);
+    console.error("Cutout failed, falling back to raw image:", cutoutErr);
   }
 
-  const rawPath = `solo/${ownerId}/${entryDate}_raw_${Date.now()}.png`;
+  const rawExt = imgPart.inlineData.mimeType === "image/jpeg" ? "jpg" : "png";
+  const rawContentType = imgPart.inlineData.mimeType || "image/png";
+  const rawPath = `solo/${ownerId}/${entryDate}_raw_${Date.now()}.${rawExt}`;
   const processedPath = `solo/${ownerId}/${entryDate}_cutout_${Date.now()}.png`;
 
   await supabase.storage
     .from("illustrations")
-    .upload(rawPath, rawBytes, { contentType: "image/png", upsert: true });
+    .upload(rawPath, rawBytes, { contentType: rawContentType, upsert: true });
 
   const { error: upErr } = await supabase.storage
     .from("illustrations")
-    .upload(processedPath, processedBytes, { contentType: "image/png", upsert: true });
+    .upload(processedPath, processedBytes, {
+      contentType: cutoutApplied ? "image/png" : rawContentType,
+      upsert: true,
+    });
   if (upErr) return { error: `Storage upload error: ${upErr.message}` };
 
   if (existing?.id) {

@@ -1,31 +1,23 @@
-import { decode, encode } from "npm:fast-png@6.2.0";
+import { decode as decodePng, encode as encodePng } from "npm:fast-png@6.2.0";
+import jpeg from "npm:jpeg-js@0.4.4";
 
-/**
- * Server-side 4-edge BFS exterior white background removal for Deno Edge Functions.
- * Keeps enclosed white mascot bodies 100% opaque while making the outer white background
- * cleanly transparent and trimming excess margin.
- */
-export function removeOuterWhiteFromPng(
-  pngBytes: Uint8Array,
-  options: {
-    whiteThreshold?: number;
-    softFeatherRange?: number;
-    cropPadding?: number;
-  } = {},
-): Uint8Array {
-  const {
-    whiteThreshold = 236,
-    softFeatherRange = 18,
-    cropPadding = 12,
-  } = options;
+function decodeToRgba(bytes: Uint8Array): { width: number; height: number; rgba: Uint8Array } {
+  // Check JPEG magic bytes (FF D8 FF)
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    const decoded = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true });
+    return {
+      width: decoded.width,
+      height: decoded.height,
+      rgba: new Uint8Array(decoded.data),
+    };
+  }
 
-  const decoded = decode(pngBytes);
+  // Default: PNG decode via fast-png
+  const decoded = decodePng(bytes);
   const w = decoded.width;
   const h = decoded.height;
   const channels = decoded.channels;
   const total = w * h;
-
-  // Normalize any RGB / RGBA / Grayscale image into RGBA Uint8Array
   const rgba = new Uint8Array(total * 4);
   const srcData = decoded.data;
   const is16Bit = decoded.depth === 16;
@@ -60,6 +52,31 @@ export function removeOuterWhiteFromPng(
     }
   }
 
+  return { width: w, height: h, rgba };
+}
+
+/**
+ * Server-side 4-edge BFS exterior white background removal for Deno Edge Functions.
+ * Supports BOTH JPEG and PNG input (Gemini often returns image/jpeg), keeps enclosed
+ * white mascot bodies 100% opaque, outputs a trimmed RGBA transparent PNG.
+ */
+export function removeOuterWhiteFromImage(
+  imageBytes: Uint8Array,
+  options: {
+    whiteThreshold?: number;
+    softFeatherRange?: number;
+    cropPadding?: number;
+  } = {},
+): Uint8Array {
+  const {
+    whiteThreshold = 232,
+    softFeatherRange = 20,
+    cropPadding = 12,
+  } = options;
+
+  const { width: w, height: h, rgba } = decodeToRgba(imageBytes);
+  const total = w * h;
+
   const visited = new Uint8Array(total);
   const isExteriorBg = new Uint8Array(total);
   const queue = new Int32Array(total);
@@ -74,7 +91,7 @@ export function removeOuterWhiteFromPng(
     const b = rgba[p + 2];
     const minC = Math.min(r, g, b);
     const maxC = Math.max(r, g, b);
-    return minC >= whiteThreshold && maxC - minC <= 22;
+    return minC >= whiteThreshold && maxC - minC <= 26;
   };
 
   const trySeed = (x: number, y: number) => {
@@ -163,7 +180,7 @@ export function removeOuterWhiteFromPng(
   }
 
   if (maxX < minX || maxY < minY) {
-    return encode({ width: w, height: h, data: rgba, channels: 4, depth: 8 });
+    return encodePng({ width: w, height: h, data: rgba, channels: 4, depth: 8 });
   }
 
   const cx = Math.max(0, minX - cropPadding);
@@ -178,5 +195,8 @@ export function removeOuterWhiteFromPng(
     cropped.set(rgba.subarray(srcStart, srcStart + cw * 4), dstStart);
   }
 
-  return encode({ width: cw, height: ch, data: cropped, channels: 4, depth: 8 });
+  return encodePng({ width: cw, height: ch, data: cropped, channels: 4, depth: 8 });
 }
+
+// Keep legacy export name alias
+export const removeOuterWhiteFromPng = removeOuterWhiteFromImage;
