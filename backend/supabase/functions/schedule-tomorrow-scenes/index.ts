@@ -217,14 +217,22 @@ Output ONLY the English scene description.
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: directorPrompt }] }],
-          generationConfig: { temperature: 0.85, maxOutputTokens: 160 },
+          generationConfig: { temperature: 0.85, maxOutputTokens: 2048 },
         }),
       },
     );
     if (resp.ok) {
       const data = await resp.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (text) return text;
+      const parts = (data?.candidates?.[0]?.content?.parts ?? []) as Array<{
+        text?: string;
+        thought?: boolean;
+      }>;
+      const text = parts
+        .filter((p) => !p.thought && typeof p.text === "string")
+        .map((p) => p.text)
+        .join("")
+        .trim();
+      if (text.length >= 25) return text;
     }
   } catch {
     // fallback script below

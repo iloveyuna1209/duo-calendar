@@ -51,7 +51,7 @@ Output ONLY the English scene description.
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: directorPrompt }] }],
-        generationConfig: { temperature: 0.85, maxOutputTokens: 160 },
+        generationConfig: { temperature: 0.85, maxOutputTokens: 2048 },
       }),
     },
   );
@@ -65,8 +65,17 @@ Output ONLY the English scene description.
   }
 
   const data = await resp.json();
+  const parts = (data?.candidates?.[0]?.content?.parts ?? []) as Array<{
+    text?: string;
+    thought?: boolean;
+  }>;
+  const text = parts
+    .filter((p) => !p.thought && typeof p.text === "string")
+    .map((p) => p.text)
+    .join("")
+    .trim();
   return (
-    data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ??
+    (text.length >= 25 ? text : null) ??
     "Cute hand-drawn mascot character in a cozy minimalist scene on pure white background."
   );
 }
