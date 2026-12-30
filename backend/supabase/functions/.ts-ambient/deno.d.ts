@@ -42,3 +42,27 @@ declare module "npm:fast-png@6.2.0" {
   export function decode(data: Uint8Array): DecodedPng;
   export function encode(png: EncodePngInput): Uint8Array;
 }
+
+declare module "npm:web-push@3.6.7" {
+  interface PushSubscriptionKeys {
+    p256dh: string;
+    auth: string;
+  }
+  interface PushSubscription {
+    endpoint: string;
+    keys: PushSubscriptionKeys;
+  }
+  interface SendOptions {
+    TTL?: number;
+    urgency?: "very-low" | "low" | "normal" | "high";
+  }
+  const webpush: {
+    setVapidDetails(subject: string, publicKey: string, privateKey: string): void;
+    sendNotification(
+      subscription: PushSubscription,
+      payload?: string | Uint8Array | null,
+      options?: SendOptions,
+    ): Promise<{ statusCode: number; body: string }>;
+  };
+  export default webpush;
+}

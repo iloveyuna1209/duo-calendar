@@ -1,5 +1,7 @@
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   CalendarHeart,
   Camera,
   Copy,
@@ -9,6 +11,7 @@ import {
   PaintBucket,
   Plus,
   RotateCcw,
+  Send,
   Settings,
   Share2,
   Sparkles,
@@ -21,6 +24,12 @@ import { computeLinkedDays, nextMilestone } from '../core/engines/linkedDaysCalc
 import { parseIsoDateLocal, PRESET_APP_BG_COLORS } from '../core/models';
 import { processIllustrationCutoutBlob } from '../core/renderer/floodFillCutout';
 import type { DuoWorkspaceState } from '../services/duoService';
+import {
+  disableWebPush,
+  enableWebPush,
+  getWebPushStatus,
+  type PushPermissionState,
+} from '../services/pushService';
 
 interface SettingsViewProps {
   workspace: DuoWorkspaceState;
@@ -43,6 +52,7 @@ interface SettingsViewProps {
     previewUrl: string;
     description: string;
   }) => Promise<void>;
+  onSendTestPush?: () => Promise<void>;
   onResetDemo?: () => void;
   onNotify: (msg: string) => void;
 }
@@ -75,6 +85,7 @@ export function SettingsView({
   onAddAnniversary,
   onDeleteAnniversary,
   onGenerateCharacterSheet,
+  onSendTestPush,
   onResetDemo,
   onNotify,
 }: SettingsViewProps) {
@@ -101,6 +112,15 @@ export function SettingsView({
   const [charFileBlob, setCharFileBlob] = useState<Blob | null>(null);
   const [generatingSheet, setGeneratingSheet] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
+
+  // Web Push notification state (iOS 16.4+ PWA / Android / Desktop)
+  const [pushStatus, setPushStatus] = useState<PushPermissionState>('unsubscribed');
+  const [pushBusy, setPushBusy] = useState(false);
+  const [sendingTestPush, setSendingTestPush] = useState(false);
+
+  useEffect(() => {
+    getWebPushStatus().then(setPushStatus);
+  }, []);
 
   // Keep form inputs synced when profile refreshes (Realtime or Demo reset)
   useEffect(() => {
@@ -233,6 +253,41 @@ export function SettingsView({
     }
   };
 
+  const handleTogglePush = async () => {
+    if (isDemoMode) {
+      onNotify('登入 Google 帳號並加入主畫面後即可啟用真實推播通知！');
+      return;
+    }
+    setPushBusy(true);
+    try {
+      if (pushStatus === 'subscribed') {
+        await disableWebPush(profile.id);
+        setPushStatus('unsubscribed');
+        onNotify('已關閉此裝置的推播通知');
+      } else {
+        await enableWebPush(profile.id);
+        setPushStatus('subscribed');
+        onNotify('推播通知已啟用！對方互動時將即時提醒你');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+      const refreshed = await getWebPushStatus();
+      setPushStatus(refreshed);
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    if (!onSendTestPush) return;
+    setSendingTestPush(true);
+    try {
+      await onSendTestPush();
+    } finally {
+      setSendingTestPush(false);
+    }
+  };
+
   const handleSavePersonal = async () => {
     setSavingSettings(true);
     try {
@@ -282,6 +337,72 @@ export function SettingsView({
           </p>
         </div>
       </header>
+
+      {/* Push Notifications (iOS Safari PWA 16.4+ / Android / Desktop) */}
+      <section className="section-card">
+        <div className="section-header">
+          <h2 className="section-title">
+            {pushStatus === 'subscribed' ? <Bell size={16} /> : <BellOff size={16} />}
+            即時推播通知
+          </h2>
+          <span className="section-hint">
+            {pushStatus === 'subscribed'
+              ? '此裝置已開啟'
+              : pushStatus === 'ios_needs_install'
+                ? '需先加入主畫面'
+                : pushStatus === 'denied'
+                  ? '系統權限已封鎖'
+                  : '尚未開啟'}
+          </span>
+        </div>
+
+        <p className="section-hint">
+          當對方戳一下、切換狀態、分享今日完成小事、記錄心情小記或傳送便利貼時，手機將即時收到帶應用程式圖示的通知。
+        </p>
+
+        {pushStatus === 'ios_needs_install' && (
+          <div className="error-box" style={{ background: '#fff9ec', borderColor: '#f2d399', color: '#7a5418' }}>
+            iOS 裝置需先點 Safari 底部「分享 → 加入主畫面」，並從主畫面圖示打開 App，才能啟用系統推播通知。
+          </div>
+        )}
+
+        {pushStatus === 'denied' && (
+          <div className="error-box">
+            你先前封鎖了通知權限，請至手機「設定 → 通知 → 雙人年曆」重新開啟通知。
+          </div>
+        )}
+
+        <div className="btn-row">
+          <button
+            id="btn-toggle-push"
+            type="button"
+            className={`btn ${pushStatus === 'subscribed' ? 'btn-secondary' : 'btn-primary'}`}
+            disabled={pushBusy || pushStatus === 'unsupported' || pushStatus === 'ios_needs_install'}
+            onClick={handleTogglePush}
+          >
+            {pushBusy ? (
+              <Loader2 size={15} className="spin" />
+            ) : pushStatus === 'subscribed' ? (
+              <BellOff size={15} />
+            ) : (
+              <Bell size={15} />
+            )}
+            {pushStatus === 'subscribed' ? '關閉此裝置通知' : '開啟推播通知'}
+          </button>
+
+          {pushStatus === 'subscribed' && !isDemoMode && onSendTestPush && (
+            <button
+              type="button"
+              className="btn btn-accent"
+              disabled={sendingTestPush}
+              onClick={handleTestPush}
+            >
+              {sendingTestPush ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
+              發送測試通知
+            </button>
+          )}
+        </div>
+      </section>
 
       {/* Application Background Color Selector */}
       <section className="section-card">

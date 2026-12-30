@@ -173,6 +173,7 @@ async function generateAndStoreSoloTransparentScene(params: {
   holidayTag: string | null;
   sheetPath: string | null;
   characterPromptDesc: string | null;
+  forceOverwrite?: boolean;
 }): Promise<{ skipped?: boolean; path?: string; error?: string }> {
   const {
     supabase,
@@ -184,9 +185,10 @@ async function generateAndStoreSoloTransparentScene(params: {
     holidayTag,
     sheetPath,
     characterPromptDesc,
+    forceOverwrite = false,
   } = params;
 
-  // Idempotency check
+  // Idempotency check (bypassed when user just created/updated their character sheet)
   const { data: existing } = await supabase
     .from("daily_illustrations")
     .select("id, status, processed_png_url")
@@ -195,7 +197,7 @@ async function generateAndStoreSoloTransparentScene(params: {
     .eq("illustration_variant", "solo")
     .maybeSingle();
 
-  if (existing && existing.status === "approved" && existing.processed_png_url) {
+  if (!forceOverwrite && existing && existing.status === "approved" && existing.processed_png_url) {
     return { skipped: true, path: existing.processed_png_url };
   }
 
@@ -339,10 +341,18 @@ Deno.serve(async (req) => {
   if (!apiKey) return errorResponse("GEMINI_API_KEY not configured", 500);
 
   let targetDateOverride: string | null = null;
+  let targetUserId: string | null = null;
+  let forceOverwrite = false;
   try {
     const body = await req.json();
     if (typeof body?.entry_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.entry_date)) {
       targetDateOverride = body.entry_date;
+    }
+    if (typeof body?.user_id === "string" && body.user_id.trim().length > 0) {
+      targetUserId = body.user_id.trim();
+    }
+    if (body?.force_overwrite === true) {
+      forceOverwrite = true;
     }
   } catch {
     // empty body ok
@@ -364,10 +374,14 @@ Deno.serve(async (req) => {
     errors: [] as string[],
   };
 
-  // Every active user gets their own independent solo transparent illustration
-  const { data: allProfiles } = await supabase
+  // Fetch either the single requested user (on character creation) or all users (nightly cron)
+  let profilesQuery = supabase
     .from("profiles")
     .select("id, birthday, character_sheet_url, raw_cutout_url, character_prompt_desc");
+  if (targetUserId) {
+    profilesQuery = profilesQuery.eq("id", targetUserId);
+  }
+  const { data: allProfiles } = await profilesQuery;
 
   for (const profile of allProfiles ?? []) {
     // Gather user's personal anniversaries + active room's anniversaries (if linked)
@@ -419,6 +433,7 @@ Deno.serve(async (req) => {
       holidayTag,
       sheetPath,
       characterPromptDesc: profile.character_prompt_desc ?? null,
+      forceOverwrite,
     });
 
     if (soloRes.skipped) summary.skipped += 1;

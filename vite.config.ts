@@ -9,6 +9,9 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
       includeAssets: [
         'favicon.png',
@@ -46,35 +49,9 @@ export default defineConfig({
           },
         ],
       },
-      workbox: {
+      injectManifest: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,json,woff2}'],
-        // Cache the 5.3MB HandwrittenTC font on first load via runtime CacheFirst
-        // so initial SW install stays snappy on iOS Safari while keeping offline font support.
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-        runtimeCaching: [
-          {
-            urlPattern: /\/fonts\/.*\.(?:ttf|woff2|otf)$/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'duo-fonts-v1',
-              expiration: {
-                maxEntries: 5,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-            },
-          },
-          {
-            urlPattern: /^https:\/\/.*\.supabase\.co\/storage\/v1\/object\/sign\/.*/i,
-            handler: 'StaleWhileRevalidate',
-            options: {
-              cacheName: 'duo-supabase-images-v1',
-              expiration: {
-                maxEntries: 60,
-                maxAgeSeconds: 60 * 60 * 24 * 7,
-              },
-            },
-          },
-        ],
       },
     }),
   ],

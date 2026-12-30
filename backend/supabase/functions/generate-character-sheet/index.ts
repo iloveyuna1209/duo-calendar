@@ -9,6 +9,19 @@ import {
 const SHEET_MODEL =
   Deno.env.get("GEMINI_SHEET_MODEL") ?? "gemini-nano-banana-3";
 
+function todayInTimezone(timezone = "Asia/Taipei"): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === "year")?.value ?? "2026";
+  const m = parts.find((p) => p.type === "month")?.value ?? "01";
+  const d = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${y}-${m}-${d}`;
+}
+
 const CHARACTER_SHEET_PROMPT = `
 Convert the subject in the reference photo into a super-cute minimalist hand-drawn ink doodle mascot character sheet.
 Requirements:
@@ -107,6 +120,33 @@ Deno.serve(async (req) => {
       })
       .eq("id", user.id);
 
+    // Immediately generate today's solo transparent illustration so new/updated characters appear right away
+    let todaySceneGenerated = false;
+    try {
+      const { data: userProfile } = await supabase
+        .from("profiles")
+        .select("timezone")
+        .eq("id", user.id)
+        .maybeSingle();
+      const todayIso = todayInTimezone(userProfile?.timezone || "Asia/Taipei");
+      const fnUrl = `${Deno.env.get("SUPABASE_URL")}/functions/v1/schedule-tomorrow-scenes`;
+      const sceneResp = await fetch(fnUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+        },
+        body: JSON.stringify({
+          entry_date: todayIso,
+          user_id: user.id,
+          force_overwrite: true,
+        }),
+      });
+      todaySceneGenerated = sceneResp.ok;
+    } catch (sceneErr) {
+      console.warn("Auto-generate today scene skipped:", sceneErr);
+    }
+
     const { data: signed } = await supabase.storage
       .from("avatars")
       .createSignedUrl(sheetPath, 3600);
@@ -115,6 +155,7 @@ Deno.serve(async (req) => {
       character_sheet_path: sheetPath,
       signed_url: signed?.signedUrl ?? null,
       model_used: SHEET_MODEL,
+      today_scene_generated: todaySceneGenerated,
     });
   } catch (err) {
     return errorResponse(String(err), 500);

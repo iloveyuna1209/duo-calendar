@@ -1,6 +1,39 @@
 import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
 import { getServiceClient, requireAuthUser } from "../_shared/supabase.ts";
 
+async function dispatchWebPush(params: {
+  targetUserIds: string[];
+  title: string;
+  body: string;
+  eventKind: string;
+  tag?: string;
+  url?: string;
+}): Promise<{ dispatched?: number; errors?: string[] } | null> {
+  if (params.targetUserIds.length === 0) return null;
+  const fnUrl = `${Deno.env.get("SUPABASE_URL")}/functions/v1/web-push-dispatch`;
+  try {
+    const resp = await fetch(fnUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+      },
+      body: JSON.stringify({
+        target_user_ids: params.targetUserIds,
+        title: params.title,
+        body: params.body,
+        event_kind: params.eventKind,
+        tag: params.tag ?? `duo-${params.eventKind}`,
+        url: params.url ?? "/",
+      }),
+    });
+    if (resp.ok) return await resp.json();
+  } catch (err) {
+    console.warn("web-push-dispatch error:", err);
+  }
+  return null;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -12,7 +45,7 @@ Deno.serve(async (req) => {
 
     const body = await req.json();
     const {
-      action, // 'update_status' | 'poke' | 'cheer_text' | 'cheer_doodle' | 'approve_illustration'
+      action, // 'update_status' | 'poke' | 'cheer_text' | 'cheer_doodle' | 'daily_win' | 'daily_entry' | 'approve_illustration' | 'test_push'
       room_id,
       entry_date,
       status,
@@ -25,8 +58,29 @@ Deno.serve(async (req) => {
     } = body;
 
     const supabase = getServiceClient();
-    const pushTitle = "雙人互動年曆";
-    let pushBody = "對方剛剛更新了年曆";
+
+    const { data: senderProfile } = await supabase
+      .from("profiles")
+      .select("display_name")
+      .eq("id", user.id)
+      .maybeSingle();
+    const senderName = senderProfile?.display_name || "夥伴";
+
+    // Self test push (lets users verify iOS PWA push right inside Settings)
+    if (action === "test_push") {
+      const result = await dispatchWebPush({
+        targetUserIds: [user.id],
+        title: "雙人互動年曆 · 通知測試",
+        body: "推播設定成功！之後對方戳你、換狀態或分享小事都會即時通知你。",
+        eventKind: "test_push",
+        tag: `duo-test-${Date.now()}`,
+      });
+      return jsonResponse({ ok: true, action, push: result });
+    }
+
+    let pushTitle = "雙人互動年曆";
+    let pushBody = `${senderName} 剛剛更新了年曆`;
+    let pushTag = `duo-${action}`;
 
     if (action === "update_status") {
       const expiresAt =
@@ -43,7 +97,9 @@ Deno.serve(async (req) => {
         })
         .eq("id", user.id);
 
-      pushBody = `狀態切換為：${status_label || status}`;
+      pushTitle = `${senderName} 切換了狀態`;
+      pushBody = `現在狀態：${status_label || status || "有空"}`;
+      pushTag = "duo-status";
     } else if (action === "poke" || action === "cheer_text" || action === "cheer_doodle") {
       if (!room_id || !entry_date) {
         return errorResponse("room_id and entry_date are required", 400);
@@ -96,9 +152,43 @@ Deno.serve(async (req) => {
         asset_url: asset_url ?? null,
       });
 
-      if (action === "poke") pushBody = "輕輕戳了你的角色一下，輪到你回戳囉！";
-      if (action === "cheer_text") pushBody = content ?? "傳了一句今日打氣給你";
-      if (action === "cheer_doodle") pushBody = "畫了一張手繪便利貼給你！";
+      if (action === "poke") {
+        pushTitle = `${senderName} 戳了你一下！`;
+        pushBody = "快打開年曆回戳一下吧";
+        pushTag = `duo-poke-${Date.now()}`;
+      } else if (action === "cheer_text") {
+        pushTitle = `收到 ${senderName} 的打氣便利貼`;
+        pushBody = content ? String(content).slice(0, 80) : "傳了一句今日打氣給你";
+        pushTag = `duo-cheer-${Date.now()}`;
+      } else {
+        pushTitle = `收到 ${senderName} 的手繪便利貼`;
+        pushBody = content ? String(content).slice(0, 80) : "畫了一張手繪便利貼給你！";
+        pushTag = `duo-cheer-${Date.now()}`;
+      }
+    } else if (action === "daily_win") {
+      if (!room_id) return jsonResponse({ ok: true, action });
+      const { data: members } = await supabase
+        .from("room_members")
+        .select("user_id")
+        .eq("room_id", room_id);
+      if (!members?.some((m) => m.user_id === user.id)) {
+        return errorResponse("Forbidden room access", 403);
+      }
+      pushTitle = `${senderName} 完成了今日小事`;
+      pushBody = content ? String(content).slice(0, 80) : "分享了一件今天做到的事！";
+      pushTag = `duo-win-${Date.now()}`;
+    } else if (action === "daily_entry") {
+      if (!room_id) return jsonResponse({ ok: true, action });
+      const { data: members } = await supabase
+        .from("room_members")
+        .select("user_id")
+        .eq("room_id", room_id);
+      if (!members?.some((m) => m.user_id === user.id)) {
+        return errorResponse("Forbidden room access", 403);
+      }
+      pushTitle = `${senderName} 記錄了今日心情小記`;
+      pushBody = content ? String(content).slice(0, 100) : "寫下了今天的點滴，來看看吧！";
+      pushTag = "duo-entry";
     } else if (action === "approve_illustration") {
       if (!illustration_id || !processed_png_url) {
         return errorResponse("illustration_id and processed_png_url required", 400);
@@ -111,12 +201,13 @@ Deno.serve(async (req) => {
         })
         .eq("id", illustration_id);
 
-      pushBody = "換上了新的今日專屬插畫！";
+      pushTitle = `${senderName} 更新了今日插畫`;
+      pushBody = "快來看看新的手繪日常吧！";
     } else {
       return errorResponse(`Unknown action: ${action}`, 400);
     }
 
-    // Fan-out APNs push to room partners (best effort)
+    // Fan-out Web Push (iOS Safari PWA / Android / Desktop) to room partners
     if (room_id) {
       const { data: members } = await supabase
         .from("room_members")
@@ -128,22 +219,13 @@ Deno.serve(async (req) => {
         .filter((id) => id !== user.id);
 
       if (targetUserIds.length > 0) {
-        const fnUrl = `${Deno.env.get("SUPABASE_URL")}/functions/v1/apns-dispatch`;
-        await fetch(fnUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
-          },
-          body: JSON.stringify({
-            target_user_ids: targetUserIds,
-            title: pushTitle,
-            body: pushBody,
-            event_kind: action,
-            room_id,
-            entry_date,
-          }),
-        }).catch(() => {});
+        await dispatchWebPush({
+          targetUserIds,
+          title: pushTitle,
+          body: pushBody,
+          eventKind: action,
+          tag: pushTag,
+        });
       }
     }
 

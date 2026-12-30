@@ -768,7 +768,15 @@ export async function updateProfileFields(
 }
 
 export async function invokeRecordAction(payload: {
-  action: 'update_status' | 'poke' | 'cheer_text' | 'cheer_doodle' | 'approve_illustration';
+  action:
+    | 'update_status'
+    | 'poke'
+    | 'cheer_text'
+    | 'cheer_doodle'
+    | 'daily_win'
+    | 'daily_entry'
+    | 'approve_illustration'
+    | 'test_push';
   room_id?: string | null;
   entry_date?: string;
   status?: UserStatusCode;

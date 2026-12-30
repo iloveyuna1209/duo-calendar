@@ -5,6 +5,7 @@ import { autoInkForBackground } from './core/engines/contrastHelper';
 import {
   formatLocalIsoDate,
   getStatusMeta,
+  MOOD_OPTIONS,
   type MoodCode,
   type UserStatusCode,
   type ViewMode,
@@ -506,6 +507,14 @@ export function App() {
       });
       setWorkspace((prev) => (prev ? { ...prev, tasks: [...prev.tasks, created] } : prev));
       showToast('已分享今日完成小事');
+      if (workspace.room) {
+        invokeRecordAction({
+          action: 'daily_win',
+          room_id: workspace.room.id,
+          entry_date: todayIso,
+          content: title,
+        }).catch(() => {});
+      }
     } catch (e) {
       showToast(`新增分享失敗：${String(e)}`);
     }
@@ -554,6 +563,19 @@ export function App() {
       });
       setWorkspace((prev) => (prev ? { ...prev, entry: saved } : prev));
       showToast('已儲存今日心情小記');
+      if (workspace.room) {
+        const moodLabel = MOOD_OPTIONS.find((m) => m.code === payload.mood)?.label;
+        const textPreview = payload.reflection.trim().slice(0, 60);
+        const summary = [moodLabel ? `心情：${moodLabel}` : null, textPreview || null]
+          .filter(Boolean)
+          .join('｜');
+        invokeRecordAction({
+          action: 'daily_entry',
+          room_id: workspace.room.id,
+          entry_date: todayIso,
+          content: summary || '更新了今日心情小記',
+        }).catch(() => {});
+      }
     } catch (e) {
       showToast(`儲存小記失敗：${String(e)}`);
     }
@@ -834,6 +856,15 @@ export function App() {
     }
   };
 
+  const handleSendTestPush = async () => {
+    try {
+      await invokeRecordAction({ action: 'test_push' });
+      showToast('已發送測試通知，請確認手機狀態列！');
+    } catch (e) {
+      showToast(`測試通知發送失敗：${String(e)}`);
+    }
+  };
+
   const handleSignOut = async () => {
     if (supabase && session) {
       await supabase.auth.signOut();
@@ -915,6 +946,7 @@ export function App() {
           onAddAnniversary={handleAddAnniversary}
           onDeleteAnniversary={handleDeleteAnniversary}
           onGenerateCharacterSheet={handleGenerateCharacterSheet}
+          onSendTestPush={!isDemo ? handleSendTestPush : undefined}
           onResetDemo={isDemo ? handleResetDemo : undefined}
           onNotify={showToast}
         />

@@ -134,6 +134,33 @@ Deno.serve(async (req) => {
         .select("*")
         .single();
 
+      // Notify room owner via Web Push that their partner just linked!
+      const ownerIds = members.map((m) => m.user_id).filter((id) => id !== user.id);
+      if (ownerIds.length > 0) {
+        const { data: joiner } = await supabase
+          .from("profiles")
+          .select("display_name")
+          .eq("id", user.id)
+          .maybeSingle();
+        const joinerName = joiner?.display_name || "你的夥伴";
+        const fnUrl = `${Deno.env.get("SUPABASE_URL")}/functions/v1/web-push-dispatch`;
+        await fetch(fnUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+          },
+          body: JSON.stringify({
+            target_user_ids: ownerIds,
+            title: "雙人年曆連動成功！",
+            body: `${joinerName} 已加入你的房間，現在可以一起看雙人年曆囉`,
+            event_kind: "pair_joined",
+            tag: "duo-pair-joined",
+            url: "/",
+          }),
+        }).catch(() => {});
+      }
+
       return jsonResponse({ room: updatedRoom });
     }
 
