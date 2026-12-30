@@ -28,12 +28,37 @@ function sameMonthDay(a: Date, b?: Date | null): boolean {
   return a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
+/**
+ * Returns the Gregorian day of December (21 or 22) for Winter Solstice (冬至, UTC+8).
+ * Accurate across 2000-2099 using the 21st-century Shouxing solar-term formula
+ * (with the single known 2021-12-21 23:59 CST adjustment).
+ */
+export function getWinterSolsticeDay(year: number): number {
+  if (year === 2021) return 21;
+  const y = year - 2000;
+  if (y >= 0 && y < 100) {
+    return Math.floor(y * 0.2422 + 21.94) - Math.floor(y / 4);
+  }
+  return 22;
+}
+
 function matchesCalendarRule(
   rule: CalendarRule | null | undefined,
   solar: Date,
   lunar: LunarDate | null,
 ): boolean {
   if (!rule) return false;
+
+  if (rule.type === 'solar_term') {
+    if (rule.term === 'winter_solstice') {
+      return (
+        solar.getMonth() === 11 &&
+        solar.getDate() === getWinterSolsticeDay(solar.getFullYear())
+      );
+    }
+    return false;
+  }
+
   const spanDays = rule.spanDays ?? 1;
 
   if (rule.type === 'gregorian') {
@@ -229,15 +254,21 @@ export function selectDailyQuote(options: {
   if (holidayTag) {
     const seasonalMatches = quotes.filter((q) => q.holiday_tag === holidayTag);
     if (seasonalMatches.length > 0) {
-      // Rotate through seasonal quotes year-by-year so consecutive years pick different lines
-      const yearNum = Number(dateIso.slice(0, 4)) || 2026;
+      // Combine year + day-of-year so consecutive years, multi-day holidays (e.g. CNY 1/1-1/5),
+      // and multiple anniversaries in the same year all step cleanly through distinct quotes.
+      const [y, m, d] = dateIso.split('-').map(Number);
+      const yearNum = y || 2026;
+      const dayOfYear =
+        y && m && d
+          ? Math.floor((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 86_400_000)
+          : 0;
       const order = seasonalMatches.map((_, idx) => idx);
       const rng = mulberry32(hashString32(`seasonal:${scopeSeed}:${holidayTag}`));
       for (let i = order.length - 1; i > 0; i -= 1) {
         const j = Math.floor(rng() * (i + 1));
         [order[i], order[j]] = [order[j], order[i]];
       }
-      return seasonalMatches[order[Math.abs(yearNum) % order.length]];
+      return seasonalMatches[order[Math.abs(yearNum + dayOfYear) % order.length]];
     }
   }
 

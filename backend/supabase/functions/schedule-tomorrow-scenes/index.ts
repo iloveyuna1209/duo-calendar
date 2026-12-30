@@ -1,6 +1,6 @@
 import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
 import { removeOuterWhiteFromImage } from "../_shared/cutout.ts";
-import { resolveLunarHolidayTag } from "../_shared/lunar.ts";
+import { isWinterSolsticeIso, resolveLunarHolidayTag } from "../_shared/lunar.ts";
 import {
   decodeBase64ToBytes,
   encodeBytesToBase64,
@@ -108,14 +108,19 @@ function pickQuote(
     if (seasonalAll.length > 0) {
       const fresh = seasonalAll.filter((q) => !recentQuoteTexts.has(q.text));
       const candidates = fresh.length > 0 ? fresh : seasonalAll;
-      const yearNum = Number(dateIso.slice(0, 4)) || 2026;
+      const [y, m, d] = dateIso.split("-").map(Number);
+      const yearNum = y || 2026;
+      const dayOfYear =
+        y && m && d
+          ? Math.floor((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 86_400_000)
+          : 0;
       const order = candidates.map((_, idx) => idx);
       const rng = mulberry32(deterministicHash(`seasonal:${userId}:${holidayTag}`));
       for (let i = order.length - 1; i > 0; i -= 1) {
         const j = Math.floor(rng() * (i + 1));
         [order[i], order[j]] = [order[j], order[i]];
       }
-      const picked = candidates[order[Math.abs(yearNum) % order.length]];
+      const picked = candidates[order[Math.abs(yearNum + dayOfYear) % order.length]];
       return { id: picked.id ?? null, text: picked.text };
     }
   }
@@ -165,6 +170,7 @@ function resolveHolidayTag(params: {
   const day = Number(dateIso.slice(8, 10));
   const fixed = FIXED_GREGORIAN_HOLIDAYS.find((h) => h.month === month && h.day === day);
   if (fixed) return fixed.tag;
+  if (isWinterSolsticeIso(dateIso)) return "winter_solstice";
   return resolveLunarHolidayTag(dateIso);
 }
 
@@ -481,17 +487,32 @@ Deno.serve(async (req) => {
       birthday: profile.birthday,
     });
 
-    // Fetch this user's recently used quotes (last 180 entries) to prevent short-term repeats
-    const { data: recentIllus } = await supabase
-      .from("daily_illustrations")
-      .select("quote_text_snapshot")
-      .eq("owner_id", profile.id)
-      .neq("entry_date", entryDate)
-      .order("entry_date", { ascending: false })
-      .limit(180);
+    // Fetch this user's recently used quotes:
+    // - Last 180 general entries to prevent short-term repeats
+    // - If today is a holiday, also fetch the last 6 uses of THIS holiday_tag across all years
+    //   so multi-anniversary days (>180 days apart) and consecutive years never repeat.
+    const [{ data: recentIllus }, seasonalHistoryRes] = await Promise.all([
+      supabase
+        .from("daily_illustrations")
+        .select("quote_text_snapshot")
+        .eq("owner_id", profile.id)
+        .neq("entry_date", entryDate)
+        .order("entry_date", { ascending: false })
+        .limit(180),
+      holidayTag
+        ? supabase
+            .from("daily_illustrations")
+            .select("quote_text_snapshot")
+            .eq("owner_id", profile.id)
+            .eq("holiday_tag", holidayTag)
+            .neq("entry_date", entryDate)
+            .order("entry_date", { ascending: false })
+            .limit(6)
+        : Promise.resolve({ data: [] as Array<{ quote_text_snapshot: string | null }> }),
+    ]);
 
     const recentQuoteTexts = new Set<string>(
-      (recentIllus ?? [])
+      [...(recentIllus ?? []), ...(seasonalHistoryRes.data ?? [])]
         .map((r) => r.quote_text_snapshot)
         .filter((t): t is string => Boolean(t)),
     );

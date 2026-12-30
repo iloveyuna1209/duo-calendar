@@ -187,12 +187,17 @@ export const DEFAULT_PAPER_THEME: ThemeTokens = {
   holidayTag: null,
 };
 
-export interface CalendarRule {
-  type: 'gregorian' | 'lunar';
-  month: number;
-  day: number;
-  spanDays?: number;
-}
+export type CalendarRule =
+  | {
+      type: 'gregorian' | 'lunar';
+      month: number;
+      day: number;
+      spanDays?: number;
+    }
+  | {
+      type: 'solar_term';
+      term: 'winter_solstice';
+    };
 
 export interface ThemeRuleEntry {
   id: string;

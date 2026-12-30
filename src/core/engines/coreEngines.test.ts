@@ -4,7 +4,9 @@ import {
   DARK_INK_HEX,
   LIGHT_INK_HEX,
 } from './contrastHelper';
-import { resolveTheme, selectDailyQuote } from './holidayRuleEngine';
+import { getWinterSolsticeDay, resolveTheme, selectDailyQuote } from './holidayRuleEngine';
+import holidayThemesJson from '../../data/holiday_themes.json';
+import quotesWarmJson from '../../data/quotes_warm.json';
 import { activeMilestone, computeLinkedDays, nextMilestone } from './linkedDaysCalculator';
 import { formatLunarTraditional, solarToLunar, weekdayTraditional } from './lunarCalendar';
 import { removeOuterWhiteBackgroundRgba } from '../renderer/floodFillCutout';
@@ -156,6 +158,55 @@ describe('ContrastHelper & HolidayRuleEngine', () => {
       seen.add(selectDailyQuote({ dateIso: iso, quotes: tenQuotes, scopeSeed: 'user-1' }).text);
     }
     expect(seen.size).toBe(10);
+  });
+
+  it('resolves Winter Solstice (冬至) accurately and varies seasonal quotes across multi-day holidays', () => {
+    expect(getWinterSolsticeDay(2021)).toBe(21);
+    expect(getWinterSolsticeDay(2024)).toBe(21);
+    expect(getWinterSolsticeDay(2025)).toBe(21);
+    expect(getWinterSolsticeDay(2026)).toBe(22);
+    expect(getWinterSolsticeDay(2027)).toBe(22);
+    expect(getWinterSolsticeDay(2028)).toBe(21);
+
+    const fullCatalog = holidayThemesJson as ThemeRuleEntry[];
+    const fullQuotes = quotesWarmJson as QuoteEntry[];
+
+    const onSolstice2026 = resolveTheme({
+      date: new Date(2026, 11, 22),
+      catalog: fullCatalog,
+    });
+    expect(onSolstice2026.id).toBe('holiday_winter_solstice');
+    expect(onSolstice2026.holidayTag).toBe('winter_solstice');
+
+    const solsticeQuote = selectDailyQuote({
+      dateIso: '2026-12-22',
+      quotes: fullQuotes,
+      holidayTag: onSolstice2026.holidayTag,
+      scopeSeed: 'user-1',
+    });
+    expect(solsticeQuote.holiday_tag).toBe('winter_solstice');
+
+    // Dec 21, 2026 is NOT winter solstice
+    const dec21 = resolveTheme({
+      date: new Date(2026, 11, 21),
+      catalog: fullCatalog,
+    });
+    expect(dec21.holidayTag).toBeNull();
+
+    // Lunar New Year 2026 (Feb 17 - Feb 21): 5 consecutive days should pick 5 distinct quotes
+    const cnyPicked = new Set<string>();
+    for (let d = 17; d <= 21; d += 1) {
+      const iso = `2026-02-${String(d).padStart(2, '0')}`;
+      const q = selectDailyQuote({
+        dateIso: iso,
+        quotes: fullQuotes,
+        holidayTag: 'lunar_new_year',
+        scopeSeed: 'user-1',
+      });
+      expect(q.holiday_tag).toBe('lunar_new_year');
+      cnyPicked.add(q.text);
+    }
+    expect(cnyPicked.size).toBe(5);
   });
 });
 

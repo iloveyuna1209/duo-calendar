@@ -77,6 +77,21 @@ export function solarIsoToLunar(dateIso: string): {
   return null;
 }
 
+export function getWinterSolsticeDay(year: number): number {
+  if (year === 2021) return 21; // 2021-12-21 23:59 CST
+  const y = year - 2000;
+  if (y >= 0 && y < 100) {
+    return Math.floor(y * 0.2422 + 21.94) - Math.floor(y / 4);
+  }
+  return 22;
+}
+
+export function isWinterSolsticeIso(dateIso: string): boolean {
+  const [y, m, d] = dateIso.split("-").map(Number);
+  if (!y || m !== 12 || !d) return false;
+  return d === getWinterSolsticeDay(y);
+}
+
 export function resolveLunarHolidayTag(dateIso: string): string | null {
   const lunar = solarIsoToLunar(dateIso);
   if (!lunar || lunar.isLeapMonth) return null;

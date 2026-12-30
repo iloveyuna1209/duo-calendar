@@ -112,6 +112,22 @@
     }
   },
   {
+    "id": "holiday_winter_solstice",
+    "name": "冬至暖湯圓",
+    "calendar_rule": { "type": "solar_term", "term": "winter_solstice" },
+    "milestone_day": null,
+    "priority": 52,
+    "tokens": {
+      "bgHex": "#FFF5EC",
+      "bgGradientEndHex": "#F9E2D0",
+      "inkHex": "#382218",
+      "mutedInkHex": "#805C4B",
+      "accentHex": "#D46A43",
+      "frameStyle": "warm_tangyuan",
+      "holidayTag": "winter_solstice"
+    }
+  },
+  {
     "id": "holiday_christmas",
     "name": "聖誕暖冬松針",
     "calendar_rule": { "type": "gregorian", "month": 12, "day": 25 },
