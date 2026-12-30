@@ -753,6 +753,8 @@ export function App() {
     app_bg_hex?: string | null;
     memoir_cover_title?: string | null;
     memoir_cover_design?: MemoirCoverDesign | null;
+    daily_reminder_enabled?: boolean;
+    daily_reminder_time?: string;
     show_lunar?: boolean;
   }) => {
     if (isDemo) {

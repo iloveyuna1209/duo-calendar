@@ -4,6 +4,7 @@ import {
   BellOff,
   CalendarHeart,
   Camera,
+  Clock,
   Copy,
   Flame,
   Link2Off,
@@ -43,6 +44,8 @@ interface SettingsViewProps {
     display_name?: string;
     birthday?: string | null;
     app_bg_hex?: string | null;
+    daily_reminder_enabled?: boolean;
+    daily_reminder_time?: string;
     show_lunar?: boolean;
   }) => Promise<void>;
   onAddAnniversary: (title: string, date: string) => Promise<void>;
@@ -117,10 +120,18 @@ export function SettingsView({
   const [pushStatus, setPushStatus] = useState<PushPermissionState>('unsubscribed');
   const [pushBusy, setPushBusy] = useState(false);
   const [sendingTestPush, setSendingTestPush] = useState(false);
+  const [reminderTimeDraft, setReminderTimeDraft] = useState(
+    profile.daily_reminder_time || '08:30',
+  );
+  const reminderEnabled = profile.daily_reminder_enabled ?? true;
 
   useEffect(() => {
     getWebPushStatus().then(setPushStatus);
   }, []);
+
+  useEffect(() => {
+    setReminderTimeDraft(profile.daily_reminder_time || '08:30');
+  }, [profile.daily_reminder_time]);
 
   // Keep form inputs synced when profile refreshes (Realtime or Demo reset)
   useEffect(() => {
@@ -288,6 +299,19 @@ export function SettingsView({
     }
   };
 
+  const handleToggleDailyReminder = async () => {
+    const next = !reminderEnabled;
+    await onUpdateProfile({ daily_reminder_enabled: next });
+    onNotify(next ? `已開啟每日定時提醒（${reminderTimeDraft}）` : '已關閉每日定時提醒');
+  };
+
+  const handleSaveReminderTime = async (nextTime: string) => {
+    setReminderTimeDraft(nextTime);
+    if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(nextTime)) return;
+    await onUpdateProfile({ daily_reminder_time: nextTime });
+    onNotify(`每日提醒時間已更新為 ${nextTime}`);
+  };
+
   const handleSavePersonal = async () => {
     setSavingSettings(true);
     try {
@@ -402,6 +426,43 @@ export function SettingsView({
             </button>
           )}
         </div>
+
+        {/* Custom Daily Reminder Time (Morning Calendar + Anniversaries/Birthdays + Milestones) */}
+        <div className="reminder-divider" />
+
+        <div className="toggle-row">
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 600 }}>系統每日定時提醒</div>
+            <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+              於指定時間推播每日新插畫、專屬紀念日／對方生日提醒與連動里程碑解鎖通知
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={reminderEnabled}
+            className={`switch ${reminderEnabled ? 'on' : ''}`}
+            onClick={handleToggleDailyReminder}
+          >
+            <span className="switch-thumb" />
+          </button>
+        </div>
+
+        {reminderEnabled && (
+          <div className="reminder-time-row">
+            <label htmlFor="daily-reminder-time" className="inline-icon-text field-label">
+              <Clock size={14} />
+              每日提醒時間（{profile.timezone || 'Asia/Taipei'}）
+            </label>
+            <input
+              id="daily-reminder-time"
+              type="time"
+              className="input reminder-time-input"
+              value={reminderTimeDraft}
+              onChange={(e) => handleSaveReminderTime(e.target.value)}
+            />
+          </div>
+        )}
       </section>
 
       {/* Application Background Color Selector */}

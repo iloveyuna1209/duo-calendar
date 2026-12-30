@@ -310,6 +310,8 @@ export function createDefaultDemoState(): DuoWorkspaceState {
       app_bg_hex: '#F6F3EC',
       memoir_cover_title: '小熊與兔兔的日常小誌',
       memoir_cover_design: { ...DEFAULT_MEMOIR_COVER_DESIGN },
+      daily_reminder_enabled: true,
+      daily_reminder_time: '08:30',
       onboarding_completed: false,
       latest_quote_text: null,
       show_lunar: true,
@@ -494,6 +496,8 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
   const profile: UserProfile = {
     app_bg_hex: '#F6F3EC',
     memoir_cover_title: null,
+    daily_reminder_enabled: true,
+    daily_reminder_time: '08:30',
     onboarding_completed: true,
     ...(profileData as Partial<UserProfile>),
   } as UserProfile;
@@ -764,6 +768,8 @@ export async function updateProfileFields(
     app_bg_hex: string | null;
     memoir_cover_title: string | null;
     memoir_cover_design: MemoirCoverDesign | null;
+    daily_reminder_enabled: boolean;
+    daily_reminder_time: string;
     onboarding_completed: boolean;
     character_prompt_desc: string | null;
     latest_quote_text: string | null;

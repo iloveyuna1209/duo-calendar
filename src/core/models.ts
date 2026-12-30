@@ -227,6 +227,8 @@ export interface UserProfile {
   app_bg_hex: string | null;
   memoir_cover_title: string | null;
   memoir_cover_design?: MemoirCoverDesign | null;
+  daily_reminder_enabled?: boolean;
+  daily_reminder_time?: string | null;
   onboarding_completed: boolean;
   latest_quote_text: string | null;
   show_lunar: boolean;
