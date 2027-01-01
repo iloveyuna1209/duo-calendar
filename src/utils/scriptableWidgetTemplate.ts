@@ -20,7 +20,7 @@ export function buildScriptableWidgetCode(params: {
   const cleanSupabaseUrl = supabaseUrl.replace(/\/+$/, '');
   const cleanAppUrl = appUrl.replace(/\/+$/, '');
 
-  return `// 雙人互動年曆 · iOS Scriptable 桌面小工具 (v2.2)
+  return `// 雙人互動年曆 · iOS Scriptable 桌面小工具 (v2.3)
 // 呈現：日期＋農曆 ＋ 今日專屬插畫 ＋ 每日語錄（底色與 App 設定背景連動，跨日 00:00 自動重整）
 // 選填：長按小工具 → 編輯小工具 → Parameter 可輸入 "dual"、"me" 或 "partner"
 
@@ -28,7 +28,7 @@ const SYNC_CODE = ${JSON.stringify(syncCode)};
 const FEED_BASE_URL = ${JSON.stringify(`${cleanSupabaseUrl}/functions/v1/widget-feed`)} + "?code=" + encodeURIComponent(SYNC_CODE);
 // 點擊小工具時呼叫的 iOS 捷徑（動作：1. Scriptable「Refresh All Widgets」 2.「前往主畫面」）
 // 設好後點一下小工具即可背景重整並自動退回主畫面；若不想綁定捷徑可改為 ""
-const TAP_SHORTCUT_NAME = "重整雙人年曆";
+const TAP_SHORTCUT_NAME = "重整互動年曆";
 const OPEN_SAFARI_ON_TAP = false;
 const APP_URL = ${JSON.stringify(cleanAppUrl)};
 

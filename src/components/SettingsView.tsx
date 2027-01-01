@@ -853,7 +853,7 @@ export function SettingsView({
       <CollapsibleSection
         icon={<Smartphone size={16} />}
         title="iOS 桌面小工具（Scriptable）"
-        summary={profile.widget_sync_code ? 'v2.2 · 已就緒' : '未產生'}
+        summary={profile.widget_sync_code ? 'v2.3 · 已就緒' : '未產生'}
         isOpen={Boolean(openSections.widget)}
         onToggle={() => toggleSection('widget')}
       >
@@ -899,13 +899,13 @@ export function SettingsView({
           onClick={handleCopyScriptableCode}
         >
           <Code2 size={16} />
-          一鍵複製專屬 Scriptable 腳本（v2.2）
+          一鍵複製專屬 Scriptable 腳本（v2.3）
         </button>
 
         <div className="cutoff-status-line" style={{ flexDirection: 'column', gap: 4 }}>
           <strong>安裝步驟（約 1 分鐘）：</strong>
           <span>1. App Store 下載免費 App「Scriptable」</span>
-          <span>2. 點上方按鈕複製 v2.2 腳本（已自動填入你的同步碼）</span>
+          <span>2. 點上方按鈕複製 v2.3 腳本（已自動填入你的同步碼）</span>
           <span>3. 打開 Scriptable → 新增腳本（或覆蓋舊腳本）→ 貼上並命名「雙人年曆」</span>
           <span>4. 桌面新增「Scriptable」小工具 → 選取「雙人年曆」（Parameter 可選填 dual / me / partner）</span>
         </div>
@@ -915,24 +915,21 @@ export function SettingsView({
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontSize: 13.5, fontWeight: 600 }}>
-            點擊小工具立刻重整並自動回主畫面（iOS 捷徑）
+            一鍵安裝：點擊小工具重整並自動回主畫面
           </div>
           <p className="section-hint">
-            v2.2 腳本已預設綁定名稱為「<strong>重整雙人年曆</strong>」的捷徑。建立以下 2 步捷徑後，點小工具就會背景刷新並自動退回主畫面：
+            v2.3 腳本已預設綁定「<strong>重整互動年曆</strong>」捷徑。點下方按鈕加入 iCloud 捷徑後，點擊桌面小工具就會背景刷新並自動退回主畫面：
           </p>
           <a
-            href="shortcuts://create-shortcut"
+            href="https://www.icloud.com/shortcuts/cec0938fd81e4bfca25adcd5f144f771"
+            target="_blank"
+            rel="noopener noreferrer"
             className="btn btn-secondary"
             style={{ textDecoration: 'none' }}
           >
             <ExternalLink size={15} />
-            快速新增「重整雙人年曆」捷徑
+            一鍵取得「重整互動年曆」捷徑
           </a>
-          <div className="cutoff-status-line" style={{ flexDirection: 'column', gap: 3 }}>
-            <span>1. 將捷徑命名為 <strong>重整雙人年曆</strong></span>
-            <span>2. 新增動作 1：搜尋 <strong>Scriptable</strong> → 選 <strong>Refresh All Widgets</strong></span>
-            <span>3. 新增動作 2：搜尋 <strong>前往主畫面</strong>（蘋果內建動作）→ 按「完成」</span>
-          </div>
         </div>
 
         {/* Quick launcher for optional 00:01 iOS Shortcuts Automation */}
@@ -940,23 +937,35 @@ export function SettingsView({
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontSize: 13.5, fontWeight: 600 }}>
-            選配：00:01 零延遲跨日重整（iOS 捷徑自動化）
+            選配：00:01 零延遲跨日自動重整（iOS 捷徑）
           </div>
           <p className="section-hint">
-            腳本本身已釘選 00:00:15 自動刷新；若想避免 iOS 系統排程延遲幾分鐘，可點下方按鈕快速開啟蘋果「捷徑」建立 1 條每日 00:01 自動化（iOS 基於安全限制無法由網頁直接建立自動化，需手動點 3 步）：
+            先一鍵取得「<strong>互動年曆每日更新</strong>」捷徑，再到捷徑「自動化」綁定每日 00:01 執行，跨日 1 分鐘內保證換上新圖與新語錄：
           </p>
-          <a
-            href="shortcuts://create-automation"
-            className="btn btn-secondary"
-            style={{ textDecoration: 'none' }}
-          >
-            <ExternalLink size={15} />
-            快速開啟 iOS「捷徑 → 自動化」
-          </a>
+          <div className="btn-row">
+            <a
+              href="https://www.icloud.com/shortcuts/260ed709a4b64800b7ed30c87dbc25ca"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-secondary"
+              style={{ textDecoration: 'none' }}
+            >
+              <ExternalLink size={15} />
+              取得「互動年曆每日更新」
+            </a>
+            <a
+              href="shortcuts://create-automation"
+              className="btn btn-secondary"
+              style={{ textDecoration: 'none' }}
+            >
+              <Clock size={15} />
+              前往建立自動化
+            </a>
+          </div>
           <div className="cutoff-status-line" style={{ flexDirection: 'column', gap: 3 }}>
-            <span>1. 選「特定時間」→ 設為 <strong>00:01</strong>、重複「每天」、勾選「立即執行」</span>
-            <span>2. 下一步 → 新增空白自動化 → 搜尋 <strong>Scriptable</strong></span>
-            <span>3. 選擇 <strong>Refresh All Widgets</strong> → 按「完成」即生效</span>
+            <span>1. 先點左側按鈕加入「<strong>互動年曆每日更新</strong>」捷徑</span>
+            <span>2. 點右側開啟自動化 → 選「特定時間」設 <strong>00:01</strong>、每天、勾選「立即執行」</span>
+            <span>3. 動作直接選擇「<strong>互動年曆每日更新</strong>」→ 按「完成」</span>
           </div>
         </div>
       </CollapsibleSection>
