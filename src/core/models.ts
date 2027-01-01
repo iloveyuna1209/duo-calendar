@@ -70,9 +70,11 @@ export type ReactionCode =
   | 'hug'
   | 'clap'
   | 'sparkle'
+  | 'happy'
   | 'laugh'
   | 'fire'
   | 'cry'
+  | 'sad'
   | 'thumbs_up';
 
 export interface ItemReaction {

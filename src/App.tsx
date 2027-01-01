@@ -1000,33 +1000,40 @@ export function App() {
     code: ReactionCode,
   ) => {
     const myId = workspace.profile.id;
-    const existing = workspace.reactions.find(
-      (r) =>
-        r.target_type === targetType &&
-        r.target_id === targetId &&
-        r.user_id === myId &&
-        r.reaction_code === code,
+    // Single reaction per user per item: clicking same code removes it, clicking different code replaces it
+    const myExisting = workspace.reactions.find(
+      (r) => r.target_type === targetType && r.target_id === targetId && r.user_id === myId,
     );
+    const removingSameReaction = myExisting?.reaction_code === code;
+
+    const replaceInList = (list: typeof workspace.reactions, nextItemId: string) => {
+      const withoutMine = list.filter(
+        (r) => !(r.target_type === targetType && r.target_id === targetId && r.user_id === myId),
+      );
+      if (removingSameReaction) return withoutMine;
+      return [
+        ...withoutMine,
+        {
+          id: nextItemId,
+          room_id: workspace.room?.id ?? 'demo-room',
+          entry_date: todayIso,
+          target_type: targetType,
+          target_id: targetId,
+          user_id: myId,
+          reaction_code: code,
+          created_at: new Date().toISOString(),
+        },
+      ];
+    };
 
     if (isDemo) {
-      mutateDemo((prev) => {
-        const nextReactions = existing
-          ? prev.reactions.filter((r) => r.id !== existing.id)
-          : [
-              ...prev.reactions,
-              {
-                id: `react-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                room_id: prev.room?.id ?? 'demo-room',
-                entry_date: todayIso,
-                target_type: targetType,
-                target_id: targetId,
-                user_id: myId,
-                reaction_code: code,
-                created_at: new Date().toISOString(),
-              },
-            ];
-        return { ...prev, reactions: nextReactions };
-      });
+      mutateDemo((prev) => ({
+        ...prev,
+        reactions: replaceInList(
+          prev.reactions,
+          `react-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        ),
+      }));
       return;
     }
 
@@ -1036,42 +1043,26 @@ export function App() {
     }
 
     const tempId = `temp-react-${Date.now()}`;
-    setWorkspace((prev) => {
-      if (!prev) return prev;
-      const nextReactions = existing
-        ? prev.reactions.filter((r) => r.id !== existing.id)
-        : [
-            ...prev.reactions,
-            {
-              id: tempId,
-              room_id: workspace.room!.id,
-              entry_date: todayIso,
-              target_type: targetType,
-              target_id: targetId,
-              user_id: myId,
-              reaction_code: code,
-              created_at: new Date().toISOString(),
-            },
-          ];
-      return { ...prev, reactions: nextReactions };
-    });
+    setWorkspace((prev) =>
+      prev ? { ...prev, reactions: replaceInList(prev.reactions, tempId) } : prev,
+    );
 
     try {
-      const inserted = await toggleItemReaction({
+      const upserted = await toggleItemReaction({
         roomId: workspace.room.id,
         entryDate: todayIso,
         targetType,
         targetId,
         userId: myId,
         reactionCode: code,
-        currentlyReacted: Boolean(existing),
+        removingSameReaction,
       });
-      if (inserted) {
+      if (upserted) {
         setWorkspace((prev) =>
           prev
             ? {
                 ...prev,
-                reactions: prev.reactions.map((r) => (r.id === tempId ? inserted : r)),
+                reactions: prev.reactions.map((r) => (r.id === tempId ? upserted : r)),
               }
             : prev,
         );

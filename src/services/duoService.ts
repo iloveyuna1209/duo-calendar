@@ -902,31 +902,33 @@ export async function toggleItemReaction(params: {
   targetId: string;
   userId: string;
   reactionCode: ReactionCode;
-  currentlyReacted: boolean;
+  removingSameReaction: boolean;
 }): Promise<ItemReaction | null> {
   if (!supabase) return null;
-  if (params.currentlyReacted) {
+  if (params.removingSameReaction) {
     const { error } = await supabase
       .from('item_reactions')
       .delete()
       .eq('target_type', params.targetType)
       .eq('target_id', params.targetId)
-      .eq('user_id', params.userId)
-      .eq('reaction_code', params.reactionCode);
+      .eq('user_id', params.userId);
     if (error) throw new Error(error.message);
     return null;
   }
 
   const { data, error } = await supabase
     .from('item_reactions')
-    .insert({
-      room_id: params.roomId,
-      entry_date: params.entryDate,
-      target_type: params.targetType,
-      target_id: params.targetId,
-      user_id: params.userId,
-      reaction_code: params.reactionCode,
-    })
+    .upsert(
+      {
+        room_id: params.roomId,
+        entry_date: params.entryDate,
+        target_type: params.targetType,
+        target_id: params.targetId,
+        user_id: params.userId,
+        reaction_code: params.reactionCode,
+      },
+      { onConflict: 'target_type,target_id,user_id' },
+    )
     .select('*')
     .single();
   if (error) throw new Error(error.message);
