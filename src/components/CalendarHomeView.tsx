@@ -127,6 +127,11 @@ export function CalendarHomeView({
 
   const nowMs = now.getTime();
   const todayIso = useMemo(() => formatLocalIsoDate(now), [now]);
+  const reactionUserNames = useMemo(() => {
+    const map: Record<string, string> = { [profile.id]: profile.display_name };
+    if (partner) map[partner.id] = partner.display_name;
+    return map;
+  }, [profile.id, profile.display_name, partner]);
   const lunar = useMemo(() => solarToLunar(now), [now]);
   const myEffectiveStatus = useMemo(
     () => resolveEffectiveStatus(profile, nowMs),
@@ -683,6 +688,7 @@ export function CalendarHomeView({
               targetId={latestPartnerCheer.id}
               reactions={reactions}
               myUserId={profile.id}
+              userNames={reactionUserNames}
               canReact={latestPartnerCheer.sender_id !== profile.id}
               onToggleReaction={onToggleReaction}
             />
@@ -821,6 +827,7 @@ export function CalendarHomeView({
                   targetId={win.id}
                   reactions={reactions}
                   myUserId={profile.id}
+                  userNames={reactionUserNames}
                   canReact={false}
                   onToggleReaction={onToggleReaction}
                   compact
@@ -856,6 +863,7 @@ export function CalendarHomeView({
                     targetId={t.id}
                     reactions={reactions}
                     myUserId={profile.id}
+                    userNames={reactionUserNames}
                     canReact
                     onToggleReaction={onToggleReaction}
                     compact
@@ -914,6 +922,7 @@ export function CalendarHomeView({
               targetId={entry.id}
               reactions={reactions}
               myUserId={profile.id}
+              userNames={reactionUserNames}
               canReact={false}
               onToggleReaction={onToggleReaction}
             />
@@ -935,6 +944,7 @@ export function CalendarHomeView({
                 targetId={partnerEntry.id || `entry-${partner.id}-${todayIso}`}
                 reactions={reactions}
                 myUserId={profile.id}
+                userNames={reactionUserNames}
                 canReact
                 onToggleReaction={onToggleReaction}
               />

@@ -419,6 +419,12 @@ export function DoodleCheerView({
                       targetId={item.id}
                       reactions={workspace.reactions}
                       myUserId={workspace.profile.id}
+                      userNames={{
+                        [workspace.profile.id]: workspace.profile.display_name,
+                        ...(workspace.partner
+                          ? { [workspace.partner.id]: workspace.partner.display_name }
+                          : {}),
+                      }}
                       canReact={!isMe && Boolean(workspace.partner)}
                       onToggleReaction={onToggleReaction}
                     />

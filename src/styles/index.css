@@ -2504,6 +2504,71 @@ button {
   gap: 4px;
 }
 
+.reaction-pill-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.reaction-sender-tooltip {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 7px);
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: #1f1f1f;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
+  animation: tooltipPopIn 0.14s ease-out;
+}
+
+.reaction-sender-tooltip::after {
+  content: '';
+  position: absolute;
+  right: 11px;
+  top: 100%;
+  border-width: 5px 5px 0 5px;
+  border-style: solid;
+  border-color: #1f1f1f transparent transparent transparent;
+}
+
+.reaction-tooltip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.reaction-tooltip-remove:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+@keyframes tooltipPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .reaction-pill {
   display: inline-flex;
   align-items: center;
@@ -2519,7 +2584,7 @@ button {
   transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
 
-.reaction-pill:hover:not(:disabled) {
+.reaction-pill:hover {
   transform: scale(1.05);
   border-color: var(--accent);
 }
@@ -2529,8 +2594,8 @@ button {
   border-color: rgba(232, 141, 103, 0.65);
 }
 
-.reaction-pill:disabled {
-  cursor: default;
+.reaction-pill.active-tip {
+  border-color: #1f1f1f;
 }
 
 .reaction-count {
