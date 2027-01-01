@@ -4,9 +4,11 @@ import {
   BellOff,
   CalendarHeart,
   Camera,
+  ChevronDown,
   Clock,
   Code2,
   Copy,
+  ExternalLink,
   Flame,
   Heart,
   Laugh,
@@ -26,7 +28,7 @@ import {
   UserPlus,
   UserRound,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { computeLinkedDays, nextMilestone } from '../core/engines/linkedDaysCalculator';
 import { parseIsoDateLocal, PRESET_APP_BG_COLORS, type QuoteStyle } from '../core/models';
 import { processIllustrationCutoutBlob } from '../core/renderer/floodFillCutout';
@@ -50,6 +52,40 @@ function generateWidgetSyncCode(): string {
   const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
+
+function CollapsibleSection(props: {
+  icon: ReactNode;
+  title: string;
+  summary?: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  const { icon, title, summary, isOpen, onToggle, children } = props;
+  return (
+    <section className="section-card collapsible-card">
+      <button
+        type="button"
+        className="collapsible-trigger"
+        aria-expanded={isOpen}
+        onClick={onToggle}
+      >
+        <span className="section-title">
+          {icon}
+          {title}
+        </span>
+        <span className="collapsible-meta">
+          {summary && <span>{summary}</span>}
+          <ChevronDown
+            size={16}
+            className={`collapsible-chevron ${isOpen ? 'open' : ''}`}
+          />
+        </span>
+      </button>
+      {isOpen && <div className="collapsible-body">{children}</div>}
+    </section>
+  );
 }
 
 interface SettingsViewProps {
@@ -153,6 +189,12 @@ export function SettingsView({
   const [tomorrowStatus, setTomorrowStatus] = useState<TomorrowIllustrationStatus | null>(null);
   const [rerollingTomorrow, setRerollingTomorrow] = useState(false);
   const [rotatingWidgetCode, setRotatingWidgetCode] = useState(false);
+
+  // Accordion collapse state for all sections except Application Background Color (always open)
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  const toggleSection = (key: string) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   useEffect(() => {
     getWebPushStatus().then(setPushStatus);
@@ -564,24 +606,63 @@ export function SettingsView({
         </div>
       </header>
 
-      {/* Push Notifications (iOS Safari PWA 16.4+ / Android / Desktop) */}
+      {/* Application Background Color Selector (Always expanded at top) */}
       <section className="section-card">
         <div className="section-header">
           <h2 className="section-title">
-            {pushStatus === 'subscribed' ? <Bell size={16} /> : <BellOff size={16} />}
-            即時推播通知
+            <PaintBucket size={16} />
+            應用程式背景底色
           </h2>
-          <span className="section-hint">
-            {pushStatus === 'subscribed'
-              ? '此裝置已開啟'
-              : pushStatus === 'ios_needs_install'
-                ? '需先加入主畫面'
-                : pushStatus === 'denied'
-                  ? '系統權限已封鎖'
-                  : '尚未開啟'}
-          </span>
+          <span className="section-hint">同步套用於全站與桌面小工具</span>
         </div>
 
+        <div className="swatch-row">
+          {PRESET_APP_BG_COLORS.map((preset) => {
+            const active =
+              (profile.app_bg_hex ?? '#F6F3EC').toUpperCase() === preset.hex.toUpperCase();
+            return (
+              <button
+                key={preset.hex}
+                type="button"
+                className={`swatch-btn ${active ? 'active' : ''}`}
+                style={{ backgroundColor: preset.hex }}
+                title={preset.label}
+                aria-label={`選擇應用程式底色：${preset.label}`}
+                onClick={() => onUpdateProfile({ app_bg_hex: preset.hex })}
+              />
+            );
+          })}
+          <label className="color-input-wrap" title="自訂應用程式底色">
+            <Plus size={16} />
+            <input
+              type="color"
+              value={profile.app_bg_hex ?? '#F6F3EC'}
+              onChange={(e) =>
+                onUpdateProfile({ app_bg_hex: e.target.value.toUpperCase() })
+              }
+            />
+          </label>
+        </div>
+      </section>
+
+      {/* Push Notifications (Collapsible) */}
+      <CollapsibleSection
+        icon={pushStatus === 'subscribed' ? <Bell size={16} /> : <BellOff size={16} />}
+        title="即時推播通知"
+        summary={
+          pushStatus === 'subscribed'
+            ? reminderEnabled
+              ? `已開啟 · ${reminderTimeDraft}`
+              : '已開啟'
+            : pushStatus === 'ios_needs_install'
+              ? '需先加入主畫面'
+              : pushStatus === 'denied'
+                ? '權限已封鎖'
+                : '尚未開啟'
+        }
+        isOpen={Boolean(openSections.push)}
+        onToggle={() => toggleSection('push')}
+      >
         <p className="section-hint">
           當對方戳一下、切換狀態、分享今日完成小事、記錄心情小記或傳送便利貼時，手機將即時收到帶應用程式圖示的通知。
         </p>
@@ -629,7 +710,7 @@ export function SettingsView({
           )}
         </div>
 
-        {/* Custom Daily Reminder Time (Morning Calendar + Anniversaries/Birthdays + Milestones) */}
+        {/* Custom Daily Reminder Time */}
         <div className="reminder-divider" />
 
         <div className="toggle-row">
@@ -665,20 +746,22 @@ export function SettingsView({
             />
           </div>
         )}
-      </section>
+      </CollapsibleSection>
 
-      {/* Daily Quote Style Selector (Warm vs Pun, both keeping seasonal & anti-repeat) */}
-      <section className="section-card">
-        <div className="section-header">
-          <h2 className="section-title">
-            <MessageSquareQuote size={16} />
-            每日語錄風格
-          </h2>
-          <span className="section-hint">
-            目前：{activeQuoteStyle === 'pun' ? '幹話語錄' : '暖心語錄'}
-          </span>
-        </div>
-
+      {/* Daily Quote Style Selector (Collapsible) */}
+      <CollapsibleSection
+        icon={<MessageSquareQuote size={16} />}
+        title="每日語錄風格"
+        summary={
+          tomorrowStyleMismatch && tomorrowStatus && tomorrowStatus.rerollCount < 1
+            ? `${activeQuoteStyle === 'pun' ? '幹話語錄' : '暖心語錄'} · 可重繪明日`
+            : activeQuoteStyle === 'pun'
+              ? '幹話語錄'
+              : '暖心語錄'
+        }
+        isOpen={Boolean(openSections.quoteStyle)}
+        onToggle={() => toggleSection('quoteStyle')}
+      >
         <div className="quote-style-grid" role="radiogroup" aria-label="每日語錄風格">
           <button
             type="button"
@@ -710,10 +793,10 @@ export function SettingsView({
         </div>
 
         <p className="section-hint" style={{ marginTop: 6 }}>
-          兩種風格皆保有特殊節日、生日與專屬紀念日限定語錄（70 句）與不重複輪播機制；每日 22:00 系統會自動繪製隔日插畫。
+          兩種風格皆保有特殊節日、生日與專屬紀念日限定語錄（70 句）與不重複輪播機制；系統會預先繪製隔日插畫。
         </p>
 
-        {/* 22:00 Cutoff Status & Optional 1x/day Manual Reroll */}
+        {/* Cutoff Status & Optional 1x/day Manual Reroll */}
         {tomorrowStyleMismatch && tomorrowStatus ? (
           <div className="cutoff-notice-box">
             <div className="cutoff-notice-text">
@@ -760,30 +843,28 @@ export function SettingsView({
                   : `明日（${tomorrowLabel}）插畫已繪製完成，已符合目前的「${activeQuoteStyle === 'pun' ? '幹話語錄' : '暖心語錄'}」風格。`
                 : isAfter22Local
                   ? `若明日（${tomorrowLabel}）排程已完成，變更將於後天（${dayAfterLabel}）起生效。`
-                  : `現在切換將於明天（${tomorrowLabel}）自動生效（每晚 22:00 截單生圖）。`}
+                  : `現在切換將於明天（${tomorrowLabel}）自動生效。`}
             </span>
           </div>
         )}
-      </section>
+      </CollapsibleSection>
 
-      {/* iOS Home Screen Widget (Scriptable) */}
-      <section className="section-card">
-        <div className="section-header">
-          <h2 className="section-title">
-            <Smartphone size={16} />
-            iOS 桌面小工具（Scriptable）
-          </h2>
-          <span className="section-hint">圖片・語錄・農曆・底色連動</span>
-        </div>
-
+      {/* iOS Home Screen Widget (Scriptable) (Collapsible) */}
+      <CollapsibleSection
+        icon={<Smartphone size={16} />}
+        title="iOS 桌面小工具（Scriptable）"
+        summary={profile.widget_sync_code ? 'v2.1 · 已就緒' : '未產生'}
+        isOpen={Boolean(openSections.widget)}
+        onToggle={() => toggleSection('widget')}
+      >
         <p className="section-hint">
-          透過免費的 iOS App「Scriptable」即可在 iPhone 主畫面擺放專屬年曆小工具（底色自動跟隨你的應用程式背景底色，並於每日跨日 00:00 自動重整最新插畫與語錄）。
+          透過免費 App「Scriptable」在 iPhone 主畫面顯示每日插畫、語錄與農曆，底色自動連動上方設定的應用程式背景底色，並於跨日 00:00 自動重整。
         </p>
 
         <div className="invite-code-box">
           <div>
             <div style={{ fontSize: 11.5, color: '#8c3d1e', fontWeight: 600 }}>
-              我的專屬小工具同步碼（請勿外流）
+              我的專屬小工具同步碼（唯讀鑰匙・請勿外流）
             </div>
             <div className="invite-code-value">
               {profile.widget_sync_code || '尚未產生'}
@@ -818,66 +899,59 @@ export function SettingsView({
           onClick={handleCopyScriptableCode}
         >
           <Code2 size={16} />
-          一鍵複製專屬 Scriptable 腳本（已自動填入同步碼）
+          一鍵複製專屬 Scriptable 腳本（v2.1）
         </button>
 
         <div className="cutoff-status-line" style={{ flexDirection: 'column', gap: 4 }}>
           <strong>安裝步驟（約 1 分鐘）：</strong>
           <span>1. App Store 下載免費 App「Scriptable」</span>
-          <span>2. 點上方「一鍵複製專屬 Scriptable 腳本」</span>
-          <span>3. 打開 Scriptable → 右上角「＋」→ 貼上腳本並命名「雙人年曆」</span>
-          <span>4. iPhone 桌面長按 → 新增「Scriptable」小工具（推薦中尺寸）→ 選取剛剛的腳本即可（Parameter 可選填 dual / me / partner）</span>
-        </div>
-      </section>
-
-      {/* Application Background Color Selector */}
-      <section className="section-card">
-        <div className="section-header">
-          <h2 className="section-title">
-            <PaintBucket size={16} />
-            應用程式背景底色
-          </h2>
-          <span className="section-hint">即時更換全站畫布底色</span>
+          <span>2. 點上方按鈕複製 v2.1 腳本（已自動填入你的同步碼）</span>
+          <span>3. 打開 Scriptable → 新增腳本（或覆蓋舊腳本）→ 貼上並命名「雙人年曆」</span>
+          <span>4. 桌面新增「Scriptable」小工具 → 選取「雙人年曆」（Parameter 可選填 dual / me / partner）</span>
         </div>
 
-        <div className="swatch-row">
-          {PRESET_APP_BG_COLORS.map((preset) => {
-            const active =
-              (profile.app_bg_hex ?? '#F6F3EC').toUpperCase() === preset.hex.toUpperCase();
-            return (
-              <button
-                key={preset.hex}
-                type="button"
-                className={`swatch-btn ${active ? 'active' : ''}`}
-                style={{ backgroundColor: preset.hex }}
-                title={preset.label}
-                aria-label={`選擇應用程式底色：${preset.label}`}
-                onClick={() => onUpdateProfile({ app_bg_hex: preset.hex })}
-              />
-            );
-          })}
-          <label className="color-input-wrap" title="自訂應用程式底色">
-            <Plus size={16} />
-            <input
-              type="color"
-              value={profile.app_bg_hex ?? '#F6F3EC'}
-              onChange={(e) =>
-                onUpdateProfile({ app_bg_hex: e.target.value.toUpperCase() })
-              }
-            />
-          </label>
-        </div>
-      </section>
+        {/* Quick launcher for optional 00:01 iOS Shortcuts Automation */}
+        <div className="reminder-divider" />
 
-      {/* Pairing, Unlink & Demo Link Simulator */}
-      <section className="section-card">
-        <div className="section-header">
-          <h2 className="section-title">
-            <Flame size={16} />
-            雙人連動管理
-          </h2>
-          {partner && linkedDays > 0 && <span className="linked-pill">第 {linkedDays} 天</span>}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+            選配：00:01 零延遲跨日重整（iOS 捷徑自動化）
+          </div>
+          <p className="section-hint">
+            腳本本身已釘選 00:00:15 自動刷新；若想避免 iOS 系統排程延遲幾分鐘，可點下方按鈕快速開啟蘋果「捷徑」建立 1 條每日 00:01 自動化（iOS 基於安全限制無法由網頁直接建立自動化，需手動點 3 步）：
+          </p>
+          <a
+            href="shortcuts://create-automation"
+            className="btn btn-secondary"
+            style={{ textDecoration: 'none' }}
+          >
+            <ExternalLink size={15} />
+            快速開啟 iOS「捷徑 → 自動化」
+          </a>
+          <div className="cutoff-status-line" style={{ flexDirection: 'column', gap: 3 }}>
+            <span>1. 選「特定時間」→ 設為 <strong>00:01</strong>、重複「每天」、勾選「立即執行」</span>
+            <span>2. 下一步 → 新增空白自動化 → 搜尋 <strong>Scriptable</strong></span>
+            <span>3. 選擇 <strong>Refresh All Widgets</strong> → 按「完成」即生效</span>
+          </div>
         </div>
+      </CollapsibleSection>
+
+      {/* Pairing, Unlink & Demo Link Simulator (Collapsible) */}
+      <CollapsibleSection
+        icon={<Flame size={16} />}
+        title="雙人連動管理"
+        summary={
+          partner
+            ? linkedDays > 0
+              ? `${partner.display_name} · 第 ${linkedDays} 天`
+              : `已與 ${partner.display_name} 連動`
+            : room
+              ? `等待加入 (${room.invite_code})`
+              : '未連動'
+        }
+        isOpen={Boolean(openSections.pairing)}
+        onToggle={() => toggleSection('pairing')}
+      >
 
         {room ? (
           <>
@@ -1024,17 +1098,16 @@ export function SettingsView({
             </form>
           </>
         )}
-      </section>
+      </CollapsibleSection>
 
-      {/* Multiple Custom Anniversaries */}
-      <section className="section-card">
-        <div className="section-header">
-          <h2 className="section-title">
-            <CalendarHeart size={16} />
-            專屬紀念日（{anniversaries.length}）
-          </h2>
-          <span className="section-hint">可新增多個，當日自動換膚</span>
-        </div>
+      {/* Multiple Custom Anniversaries (Collapsible) */}
+      <CollapsibleSection
+        icon={<CalendarHeart size={16} />}
+        title="專屬紀念日"
+        summary={`${anniversaries.length} 個`}
+        isOpen={Boolean(openSections.anniversaries)}
+        onToggle={() => toggleSection('anniversaries')}
+      >
 
         <form
           onSubmit={handleSubmitAnniversary}
@@ -1103,16 +1176,16 @@ export function SettingsView({
             尚未新增專屬紀念日，新增後每年當天都會換上專屬主題並反映在隔日自動繪圖中。
           </p>
         )}
-      </section>
+      </CollapsibleSection>
 
-      {/* Character Sheet Generator */}
-      <section className="section-card">
-        <div className="section-header">
-          <h2 className="section-title">
-            <UserRound size={16} />
-            我的專屬手繪角色設定
-          </h2>
-        </div>
+      {/* Character Sheet Generator (Collapsible) */}
+      <CollapsibleSection
+        icon={<UserRound size={16} />}
+        title="我的專屬手繪角色設定"
+        summary={charPreviewUrl ? '已設定' : '尚未設定'}
+        isOpen={Boolean(openSections.character)}
+        onToggle={() => toggleSection('character')}
+      >
         <p className="section-hint">
           上傳代表你（或毛孩／玩偶）的照片生成個人角色設定圖；系統會在每日夜間自動替你繪製隔天的透明去背個人插畫（每位使用者各自獨立生成）。
         </p>
@@ -1179,11 +1252,16 @@ export function SettingsView({
             生成角色圖
           </button>
         </div>
-      </section>
+      </CollapsibleSection>
 
-      {/* Personal & Calendar Preferences */}
-      <section className="section-card">
-        <h2 className="section-title">個人資料與年曆偏好</h2>
+      {/* Personal & Calendar Preferences (Collapsible) */}
+      <CollapsibleSection
+        icon={<Settings size={16} />}
+        title="個人資料與年曆偏好"
+        summary={profile.display_name}
+        isOpen={Boolean(openSections.personal)}
+        onToggle={() => toggleSection('personal')}
+      >
 
         <div className="date-grid">
           <div className="field">
@@ -1251,7 +1329,7 @@ export function SettingsView({
             重設單機示範資料（含初次設定）
           </button>
         )}
-      </section>
+      </CollapsibleSection>
     </div>
   );
 }

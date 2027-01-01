@@ -20,14 +20,14 @@ export function buildScriptableWidgetCode(params: {
   const cleanSupabaseUrl = supabaseUrl.replace(/\/+$/, '');
   const cleanAppUrl = appUrl.replace(/\/+$/, '');
 
-  return `// 雙人互動年曆 · iOS Scriptable 桌面小工具
+  return `// 雙人互動年曆 · iOS Scriptable 桌面小工具 (v2.1)
 // 呈現：日期＋農曆 ＋ 今日專屬插畫 ＋ 每日語錄（底色與 App 設定背景連動，跨日 00:00 自動重整）
 // 選填：長按小工具 → 編輯小工具 → Parameter 可輸入 "dual"、"me" 或 "partner"
 
 const SYNC_CODE = ${JSON.stringify(syncCode)};
 const FEED_BASE_URL = ${JSON.stringify(`${cleanSupabaseUrl}/functions/v1/widget-feed`)} + "?code=" + encodeURIComponent(SYNC_CODE);
-// iOS 系統限制第三方小工具無法直接喚起主畫面 PWA（填網址一律會開 Safari），
-// 預設為 false 避免誤開 Safari 分頁；若想點小工具直接開網頁版可改為 true
+// iOS 系統限制第三方小工具（含捷徑）無法直接喚起主畫面 PWA，填網址一律會開 Safari。
+// 預設為 false 不導向 Safari；點小工具若將 When Interacting 設為 Run Script 可當作手動立刻重整。
 const OPEN_SAFARI_ON_TAP = false;
 const APP_URL = ${JSON.stringify(cleanAppUrl)};
 
@@ -128,6 +128,8 @@ async function renderSoloCard(container, card, theme, dateInfo, imgKey, opts) {
     container.cornerRadius = 15;
     container.borderWidth = 1;
     container.borderColor = new Color(theme.inkHex || "#1F1F1F", 0.08);
+  } else {
+    container.backgroundColor = new Color(theme.bgHex || "#F6F3EC");
   }
 
   if (horizontal) {

@@ -446,7 +446,7 @@ Deno.serve(async (req) => {
     const appTheme = resolveContrastColors(me.app_bg_hex, "#F6F3EC");
     const lunarText = formatLunarIsoTraditional(today.iso);
 
-    return jsonResponse({
+    const payload = {
       entryDate: today.iso,
       monthShort: today.monthShort,
       dayNumber: today.dayNumber,
@@ -472,6 +472,15 @@ Deno.serve(async (req) => {
       partnerName: partnerCard?.name ?? null,
       partnerStatus: partnerCard?.status ?? null,
       partnerStatusLabel: partnerCard?.statusLabel ?? null,
+    };
+
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+      },
     });
   } catch (err) {
     return errorResponse(String(err), 500);
