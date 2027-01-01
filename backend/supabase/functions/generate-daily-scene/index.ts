@@ -51,7 +51,7 @@ Output ONLY the English scene description.
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: directorPrompt }] }],
-        generationConfig: { temperature: 0.85, maxOutputTokens: 2048 },
+        generationConfig: { temperature: 0.85, maxOutputTokens: 8192 },
       }),
     },
   );
