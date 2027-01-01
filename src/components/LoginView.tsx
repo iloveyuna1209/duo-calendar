@@ -45,13 +45,13 @@ export function LoginView({ onContinueDemo }: LoginViewProps) {
           alt="雙人互動年曆手繪小熊與白兔插畫"
           className="login-mascot"
         />
-        <h1 className="login-title">雙人互動年曆</h1>
+        <h1 className="login-title">互動年曆</h1>
         <p className="login-hand">每天一張手繪小日常，與你在乎的人同步。</p>
 
         <div className="login-features">
           <div className="login-feat-item">
-            <strong>手寫年曆卡</strong>
-            農曆、節日換膚與自動對比
+            <strong>每日語錄</strong>
+            暖心與幹話風格，依節日自動換膚
           </div>
           <div className="login-feat-item">
             <strong>自動手繪插畫</strong>
@@ -62,8 +62,8 @@ export function LoginView({ onContinueDemo }: LoginViewProps) {
             書本式翻閱每月份的日常紀錄
           </div>
           <div className="login-feat-item">
-            <strong>手繪便利貼</strong>
-            即時打氣、完成小事分享與互戳
+            <strong>雙人連動&amp;便利貼</strong>
+            即時狀態同步、手繪打氣與互戳
           </div>
         </div>
       </section>
@@ -77,7 +77,7 @@ export function LoginView({ onContinueDemo }: LoginViewProps) {
           onClick={handleGoogleLogin}
         >
           {loading ? <Loader2 size={18} className="spin" /> : <LogIn size={18} />}
-          使用 Google 帳號登入並雙人連動
+          使用 Google 帳號登入
         </button>
 
         {error && <div className="error-box">{error}</div>}
@@ -89,7 +89,7 @@ export function LoginView({ onContinueDemo }: LoginViewProps) {
           onClick={onContinueDemo}
         >
           <Sparkles size={16} />
-          先以單機預覽模式體驗全部功能
+          訪客模式
         </button>
       </div>
     </main>

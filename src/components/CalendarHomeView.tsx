@@ -420,7 +420,7 @@ export function CalendarHomeView({
     <div className="page-scroll">
       <header className="top-bar">
         <div>
-          <h1 className="brand-title">雙人互動年曆</h1>
+          <h1 className="brand-title">互動年曆</h1>
           <p className="brand-subtitle">
             {room && partner
               ? `與 ${partner.display_name} 同步中`

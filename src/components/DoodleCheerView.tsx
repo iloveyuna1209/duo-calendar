@@ -1,4 +1,4 @@
-import { ArrowLeft, Loader2, PenTool, Send, Trash2, Undo2 } from 'lucide-react';
+import { ArrowLeft, Loader2, PenTool, Plus, Send, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { DuoWorkspaceState } from '../services/duoService';
 
@@ -263,18 +263,47 @@ export function DoodleCheerView({ workspace, onBack, onSendCheer }: DoodleCheerV
         </div>
 
         <div className="palette-bar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {INK_PALETTE.map((ink) => (
               <button
                 key={ink.hex}
                 type="button"
-                className={`ink-dot ${activeColor === ink.hex ? 'active' : ''}`}
+                className={`ink-dot ${activeColor.toUpperCase() === ink.hex.toUpperCase() ? 'active' : ''}`}
                 style={{ backgroundColor: ink.hex }}
                 title={ink.label}
                 aria-label={ink.label}
                 onClick={() => setActiveColor(ink.hex)}
               />
             ))}
+            {(() => {
+              const isCustomInk = !INK_PALETTE.some(
+                (p) => p.hex.toUpperCase() === activeColor.toUpperCase(),
+              );
+              return (
+                <label
+                  className={`color-input-wrap ${isCustomInk ? 'active' : ''}`}
+                  style={{
+                    width: 28,
+                    height: 28,
+                    background: isCustomInk ? activeColor : undefined,
+                    borderColor: isCustomInk ? 'var(--ink-primary)' : undefined,
+                    color: isCustomInk ? '#ffffff' : undefined,
+                    boxShadow: isCustomInk
+                      ? '0 0 0 2px #ffffff, 0 0 0 3.5px var(--ink-primary)'
+                      : undefined,
+                  }}
+                  title="自訂畫筆顏色"
+                  aria-label="自訂畫筆顏色"
+                >
+                  <Plus size={14} />
+                  <input
+                    type="color"
+                    value={activeColor}
+                    onChange={(e) => setActiveColor(e.target.value.toUpperCase())}
+                  />
+                </label>
+              );
+            })()}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

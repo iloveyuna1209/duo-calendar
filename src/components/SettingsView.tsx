@@ -849,10 +849,10 @@ export function SettingsView({
         )}
       </CollapsibleSection>
 
-      {/* iOS Home Screen Widget (Scriptable) (Collapsible) */}
+      {/* iOS Home Screen Widget (Collapsible) */}
       <CollapsibleSection
         icon={<Smartphone size={16} />}
-        title="iOS 桌面小工具（Scriptable）"
+        title="iOS 桌面小工具"
         summary={profile.widget_sync_code ? 'v2.3 · 已就緒' : '未產生'}
         isOpen={Boolean(openSections.widget)}
         onToggle={() => toggleSection('widget')}

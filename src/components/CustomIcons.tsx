@@ -1,9 +1,12 @@
 import {
+  Angry,
   BookOpen,
   CircleCheck,
   Clock,
   Cloud,
   CloudRain,
+  Frown,
+  Heart,
   Leaf,
   Moon,
   PartyPopper,
@@ -50,6 +53,8 @@ export function MoodIcon({
       return <Sun size={size} strokeWidth={2.1} style={{ flexShrink: 0 }} />;
     case 'happy':
       return <Smile size={size} strokeWidth={2.1} style={{ flexShrink: 0 }} />;
+    case 'blissful':
+      return <Heart size={size} strokeWidth={2.1} style={{ flexShrink: 0 }} />;
     case 'calm':
       return <Leaf size={size} strokeWidth={2.1} style={{ flexShrink: 0 }} />;
     case 'excited':
@@ -58,6 +63,10 @@ export function MoodIcon({
       return <Cloud size={size} strokeWidth={2.1} style={{ flexShrink: 0 }} />;
     case 'stressed':
       return <CloudRain size={size} strokeWidth={2.1} style={{ flexShrink: 0 }} />;
+    case 'down':
+      return <Frown size={size} strokeWidth={2.1} style={{ flexShrink: 0 }} />;
+    case 'angry':
+      return <Angry size={size} strokeWidth={2.1} style={{ flexShrink: 0 }} />;
     default:
       return <Sparkles size={size} strokeWidth={2.1} style={{ flexShrink: 0 }} />;
   }

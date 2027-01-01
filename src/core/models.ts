@@ -36,15 +36,27 @@ export function resolveEffectiveStatus(
   };
 }
 
-export type MoodCode = 'warm' | 'happy' | 'tired' | 'calm' | 'stressed' | 'excited';
+export type MoodCode =
+  | 'warm'
+  | 'happy'
+  | 'blissful'
+  | 'calm'
+  | 'excited'
+  | 'tired'
+  | 'stressed'
+  | 'down'
+  | 'angry';
 
 export const MOOD_OPTIONS: ReadonlyArray<{ code: MoodCode; label: string }> = [
   { code: 'warm', label: '暖暖的' },
   { code: 'happy', label: '開心' },
+  { code: 'blissful', label: '幸福' },
   { code: 'calm', label: '平靜' },
   { code: 'excited', label: '期待' },
   { code: 'tired', label: '有點累' },
-  { code: 'stressed', label: '緊繃' },
+  { code: 'stressed', label: '壓力' },
+  { code: 'down', label: '沮喪' },
+  { code: 'angry', label: '憤怒' },
 ];
 
 export type ViewMode = 'dual' | 'me' | 'partner';
