@@ -27,7 +27,17 @@ import {
 const DIRECTOR_MODEL =
   Deno.env.get("GEMINI_DIRECTOR_MODEL") ?? "gemini-3.8-flash";
 const IMAGE_MODEL =
-  Deno.env.get("GEMINI_IMAGE_MODEL") ?? "gemini-3-pro-image";
+  Deno.env.get("GEMINI_IMAGE_MODEL") ?? "gemini-nano-banana-3";
+const HOLIDAY_IMAGE_MODEL =
+  Deno.env.get("GEMINI_HOLIDAY_IMAGE_MODEL") ?? "gemini-3-pro-image";
+
+function resolveImageModelForDay(
+  holidayTag: string | null,
+  override?: string | null,
+): string {
+  if (override) return override;
+  return holidayTag ? HOLIDAY_IMAGE_MODEL : IMAGE_MODEL;
+}
 
 const FALLBACK_QUOTES = [
   "慢慢來也沒關係，每一步都在算數。",
@@ -463,7 +473,7 @@ async function generateAndStoreSoloTransparentScene(params: {
     promptScriptOverride = null,
   } = params;
 
-  const activeImageModel = imageModelOverride || IMAGE_MODEL;
+  const activeImageModel = resolveImageModelForDay(holidayTag, imageModelOverride);
 
   // Idempotency check (bypassed when forceOverwrite or dryRun)
   const { data: existing } = dryRun
@@ -951,7 +961,6 @@ Deno.serve(async (req) => {
   }
 
   const entryDate = targetDateOverride ?? getTomorrowIso("Asia/Taipei");
-  const effectiveImageModel = imageModelOverride || IMAGE_MODEL;
 
   const { data: quotesData } = await supabase
     .from("quotes")
@@ -969,12 +978,14 @@ Deno.serve(async (req) => {
   }
   const { data: allProfiles } = await profilesQuery;
 
-  // Sub-path B2: Submit Multi-User Gemini Batch API Job (50% cost reduction)
+  // Sub-path B2: Submit Multi-User Gemini Batch API Job (50% cost reduction, grouped by model:
+  // regular days -> GEMINI_IMAGE_MODEL (gemini-nano-banana-3), holidays/birthdays/anniversaries -> GEMINI_HOLIDAY_IMAGE_MODEL (gemini-3-pro-image))
   if (cronAction === "batch_submit") {
     const batchSummary = {
       action: "batch_submit",
       entry_date: entryDate,
-      model_used: effectiveImageModel,
+      regular_model: imageModelOverride || IMAGE_MODEL,
+      holiday_model: imageModelOverride || HOLIDAY_IMAGE_MODEL,
       batches_submitted: 0,
       users_queued: 0,
       skipped: 0,
@@ -1006,6 +1017,7 @@ Deno.serve(async (req) => {
     }
 
     interface PreparedBatchRequest {
+      targetModel: string;
       meta: {
         owner_id: string;
         quote_id: string | null;
@@ -1119,6 +1131,7 @@ Deno.serve(async (req) => {
       }
 
       prepared.push({
+        targetModel: resolveImageModelForDay(holidayTag, imageModelOverride),
         meta: {
           owner_id: profile.id,
           quote_id: pickedQuote.id,
@@ -1143,70 +1156,79 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Chunk under 14 MB per inline batch (Gemini inline batch limit is 20 MB)
+    // Group by targetModel (regular vs holiday/birthday/anniversary), then chunk each under 14 MB
     const MAX_CHUNK_BYTES = 14 * 1024 * 1024;
-    const chunks: PreparedBatchRequest[][] = [];
-    let currentChunk: PreparedBatchRequest[] = [];
-    let currentBytes = 0;
-    for (const reqItem of prepared) {
-      if (currentChunk.length > 0 && currentBytes + reqItem.approxBytes > MAX_CHUNK_BYTES) {
-        chunks.push(currentChunk);
-        currentChunk = [];
-        currentBytes = 0;
-      }
-      currentChunk.push(reqItem);
-      currentBytes += reqItem.approxBytes;
+    const byModel = new Map<string, PreparedBatchRequest[]>();
+    for (const item of prepared) {
+      const list = byModel.get(item.targetModel) ?? [];
+      list.push(item);
+      byModel.set(item.targetModel, list);
     }
-    if (currentChunk.length > 0) chunks.push(currentChunk);
 
-    for (let idx = 0; idx < chunks.length; idx += 1) {
-      const chunk = chunks[idx];
-      const submitResp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${effectiveImageModel}:batchGenerateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            batch: {
-              displayName: `duo-calendar-${entryDate}-part${idx + 1}`,
-              inputConfig: {
-                requests: {
-                  requests: chunk.map((c) => c.inlinedRequest),
+    for (const [modelName, modelItems] of byModel.entries()) {
+      const chunks: PreparedBatchRequest[][] = [];
+      let currentChunk: PreparedBatchRequest[] = [];
+      let currentBytes = 0;
+      for (const reqItem of modelItems) {
+        if (currentChunk.length > 0 && currentBytes + reqItem.approxBytes > MAX_CHUNK_BYTES) {
+          chunks.push(currentChunk);
+          currentChunk = [];
+          currentBytes = 0;
+        }
+        currentChunk.push(reqItem);
+        currentBytes += reqItem.approxBytes;
+      }
+      if (currentChunk.length > 0) chunks.push(currentChunk);
+
+      for (let idx = 0; idx < chunks.length; idx += 1) {
+        const chunk = chunks[idx];
+        const submitResp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:batchGenerateContent?key=${apiKey}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              batch: {
+                displayName: `duo-calendar-${entryDate}-${modelName}-part${idx + 1}`,
+                inputConfig: {
+                  requests: {
+                    requests: chunk.map((c) => c.inlinedRequest),
+                  },
                 },
               },
-            },
-          }),
-        },
-      );
-
-      if (!submitResp.ok) {
-        batchSummary.errors.push(
-          `chunk ${idx + 1} submit HTTP ${submitResp.status}: ${await submitResp.text()}`,
+            }),
+          },
         );
-        continue;
-      }
 
-      const submitData = (await submitResp.json()) as { name?: string };
-      if (!submitData?.name) {
-        batchSummary.errors.push(`chunk ${idx + 1}: missing batch name in response`);
-        continue;
-      }
+        if (!submitResp.ok) {
+          batchSummary.errors.push(
+            `${modelName} chunk ${idx + 1} submit HTTP ${submitResp.status}: ${await submitResp.text()}`,
+          );
+          continue;
+        }
 
-      const { error: dbErr } = await supabase.from("ai_scene_batches").insert({
-        entry_date: entryDate,
-        batch_name: submitData.name,
-        model_used: effectiveImageModel,
-        status: "submitted",
-        request_count: chunk.length,
-        request_items: chunk.map((c) => c.meta),
-      });
+        const submitData = (await submitResp.json()) as { name?: string };
+        if (!submitData?.name) {
+          batchSummary.errors.push(`${modelName} chunk ${idx + 1}: missing batch name in response`);
+          continue;
+        }
 
-      if (dbErr) {
-        batchSummary.errors.push(`chunk ${idx + 1} DB insert error: ${dbErr.message}`);
-      } else {
-        batchSummary.batches_submitted += 1;
-        batchSummary.users_queued += chunk.length;
-        batchSummary.batch_names.push(submitData.name);
+        const { error: dbErr } = await supabase.from("ai_scene_batches").insert({
+          entry_date: entryDate,
+          batch_name: submitData.name,
+          model_used: modelName,
+          status: "submitted",
+          request_count: chunk.length,
+          request_items: chunk.map((c) => c.meta),
+        });
+
+        if (dbErr) {
+          batchSummary.errors.push(`${modelName} chunk ${idx + 1} DB insert error: ${dbErr.message}`);
+        } else {
+          batchSummary.batches_submitted += 1;
+          batchSummary.users_queued += chunk.length;
+          batchSummary.batch_names.push(submitData.name);
+        }
       }
     }
 
@@ -1216,7 +1238,8 @@ Deno.serve(async (req) => {
   // Sub-path B3: Real-time execution (dry_run test, single-user onboarding, or 22:00 safety net)
   const summary = {
     entry_date: entryDate,
-    model_used: effectiveImageModel,
+    regular_model: imageModelOverride || IMAGE_MODEL,
+    holiday_model: imageModelOverride || HOLIDAY_IMAGE_MODEL,
     dry_run: dryRun,
     solo_generated: 0,
     skipped: 0,
