@@ -13,7 +13,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatLunarTraditional,
   monthAbbrevEn,
@@ -33,6 +33,8 @@ import {
   type DailyIllustration,
   type MoodCode,
   type QuoteEntry,
+  type ReactionCode,
+  type ReactionTargetType,
   type ThemeRuleEntry,
   type ThemeTokens,
   type UserProfile,
@@ -45,6 +47,7 @@ import quotesWarmJson from '../data/quotes_warm.json';
 import type { DuoWorkspaceState } from '../services/duoService';
 import { HandDrawnHeartSvg, MoodIcon, StatusIcon } from './CustomIcons';
 import { InstallBanner } from './InstallBanner';
+import { ReactionBar } from './ReactionBar';
 
 const THEME_CATALOG = holidayThemesJson as ThemeRuleEntry[];
 const ALL_QUOTES: QuoteEntry[] = [
@@ -66,6 +69,11 @@ interface CalendarHomeViewProps {
     mood: MoodCode | null;
     reflection: string;
   }) => Promise<void>;
+  onToggleReaction: (
+    targetType: ReactionTargetType,
+    targetId: string,
+    code: ReactionCode,
+  ) => Promise<void>;
   onSignOut: () => Promise<void>;
   onNavigate: (page: 'memoir' | 'doodle' | 'settings') => void;
 }
@@ -81,6 +89,7 @@ export function CalendarHomeView({
   onAddWin,
   onDeleteWin,
   onSaveEntry,
+  onToggleReaction,
   onSignOut,
   onNavigate,
 }: CalendarHomeViewProps) {
@@ -97,6 +106,7 @@ export function CalendarHomeView({
     partnerTasks,
     entry,
     partnerEntry,
+    reactions,
   } = workspace;
 
   const [now, setNow] = useState(() => new Date());
@@ -199,9 +209,18 @@ export function CalendarHomeView({
     partner && latestPoke && latestPoke.sender_id !== profile.id,
   );
 
-  // Bounce animation for poking partner mascot
+  // One-shot bounce & burst animation right when poking partner mascot
   const [partnerBouncing, setPartnerBouncing] = useState(false);
   const [pokeBurstKey, setPokeBurstKey] = useState(0);
+  const pokeBounceTimerRef = useRef<number | null>(null);
+  const pokeBurstTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pokeBounceTimerRef.current !== null) window.clearTimeout(pokeBounceTimerRef.current);
+      if (pokeBurstTimerRef.current !== null) window.clearTimeout(pokeBurstTimerRef.current);
+    };
+  }, []);
 
   // Custom status inline input
   const [customStatusDraft, setCustomStatusDraft] = useState(
@@ -241,9 +260,18 @@ export function CalendarHomeView({
   const handleTapPartnerMascot = async () => {
     const ok = await onPoke();
     if (ok) {
+      if (pokeBounceTimerRef.current !== null) window.clearTimeout(pokeBounceTimerRef.current);
+      if (pokeBurstTimerRef.current !== null) window.clearTimeout(pokeBurstTimerRef.current);
       setPartnerBouncing(true);
       setPokeBurstKey((k) => k + 1);
-      window.setTimeout(() => setPartnerBouncing(false), 320);
+      pokeBounceTimerRef.current = window.setTimeout(() => {
+        setPartnerBouncing(false);
+        pokeBounceTimerRef.current = null;
+      }, 320);
+      pokeBurstTimerRef.current = window.setTimeout(() => {
+        setPokeBurstKey(0);
+        pokeBurstTimerRef.current = null;
+      }, 1250);
     }
   };
 
@@ -412,6 +440,30 @@ export function CalendarHomeView({
             </span>
           </span>
         </div>
+
+        {/* Symmetric bottom-corner poke status badge */}
+        {isPartnerCard && waitingForPartnerPokeBack && (
+          <div className="poke-corner-row">
+            <span
+              className="poke-corner-tag"
+              style={{ borderColor: `${theme.inkHex}22`, color: theme.mutedInkHex }}
+            >
+              <Hand size={11} />
+              已戳了{owner.display_name}！
+            </span>
+          </div>
+        )}
+        {!isPartnerCard && partner && partnerPokedMeWaitingReply && (
+          <div className="poke-corner-row">
+            <span
+              className="poke-corner-tag poke-corner-incoming"
+              style={{ borderColor: `${theme.accentHex}55`, color: theme.accentHex }}
+            >
+              <HandDrawnHeartSvg size={11} />
+              {partner.display_name}戳了你！
+            </span>
+          </div>
+        )}
       </section>
     );
   };
@@ -625,6 +677,16 @@ export function CalendarHomeView({
               className="sticky-doodle-img"
             />
           )}
+          <div className="item-reaction-corner">
+            <ReactionBar
+              targetType="interaction"
+              targetId={latestPartnerCheer.id}
+              reactions={reactions}
+              myUserId={profile.id}
+              canReact={latestPartnerCheer.sender_id !== profile.id}
+              onToggleReaction={onToggleReaction}
+            />
+          </div>
         </section>
       )}
 
@@ -754,6 +816,15 @@ export function CalendarHomeView({
                   <Award size={14} />
                 </span>
                 <span className="win-title">{win.title}</span>
+                <ReactionBar
+                  targetType="task"
+                  targetId={win.id}
+                  reactions={reactions}
+                  myUserId={profile.id}
+                  canReact={false}
+                  onToggleReaction={onToggleReaction}
+                  compact
+                />
                 <button
                   type="button"
                   className="btn-ghost"
@@ -780,6 +851,15 @@ export function CalendarHomeView({
                     <Sparkles size={13} />
                   </span>
                   <span className="win-title">{t.title}</span>
+                  <ReactionBar
+                    targetType="task"
+                    targetId={t.id}
+                    reactions={reactions}
+                    myUserId={profile.id}
+                    canReact
+                    onToggleReaction={onToggleReaction}
+                    compact
+                  />
                 </li>
               ))}
             </ul>
@@ -827,6 +907,19 @@ export function CalendarHomeView({
           {savingJournal ? '儲存中…' : '儲存今日小記'}
         </button>
 
+        {entry?.id && (
+          <div className="item-reaction-corner">
+            <ReactionBar
+              targetType="entry"
+              targetId={entry.id}
+              reactions={reactions}
+              myUserId={profile.id}
+              canReact={false}
+              onToggleReaction={onToggleReaction}
+            />
+          </div>
+        )}
+
         {partner && partnerEntry && (partnerEntry.mood || partnerEntry.reflection) && (
           <div className="cheer-history-item">
             <div className="cheer-meta">
@@ -836,6 +929,16 @@ export function CalendarHomeView({
             {partnerEntry.reflection && (
               <p style={{ margin: 0, fontSize: 13.5 }}>{partnerEntry.reflection}</p>
             )}
+            <div className="item-reaction-corner">
+              <ReactionBar
+                targetType="entry"
+                targetId={partnerEntry.id || `entry-${partner.id}-${todayIso}`}
+                reactions={reactions}
+                myUserId={profile.id}
+                canReact
+                onToggleReaction={onToggleReaction}
+              />
+            </div>
           </div>
         )}
       </section>

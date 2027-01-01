@@ -1,6 +1,8 @@
 import { ArrowLeft, Loader2, PenTool, Plus, Send, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { ReactionCode, ReactionTargetType } from '../core/models';
 import type { DuoWorkspaceState } from '../services/duoService';
+import { ReactionBar } from './ReactionBar';
 
 interface Point {
   x: number;
@@ -31,6 +33,11 @@ interface DoodleCheerViewProps {
     doodleBlob: Blob | null;
     doodleDataUrl: string | null;
   }) => Promise<void>;
+  onToggleReaction: (
+    targetType: ReactionTargetType,
+    targetId: string,
+    code: ReactionCode,
+  ) => Promise<void>;
 }
 
 function drawStrokesOnContext(
@@ -73,7 +80,12 @@ function drawStrokesOnContext(
   }
 }
 
-export function DoodleCheerView({ workspace, onBack, onSendCheer }: DoodleCheerViewProps) {
+export function DoodleCheerView({
+  workspace,
+  onBack,
+  onSendCheer,
+  onToggleReaction,
+}: DoodleCheerViewProps) {
   const [cheerText, setCheerText] = useState('');
   const [activeColor, setActiveColor] = useState<string>(INK_PALETTE[0].hex);
   const [strokeWidth, setStrokeWidth] = useState<number>(5);
@@ -401,6 +413,16 @@ export function DoodleCheerView({ workspace, onBack, onSendCheer }: DoodleCheerV
                       className="sticky-doodle-img"
                     />
                   )}
+                  <div className="item-reaction-corner">
+                    <ReactionBar
+                      targetType="interaction"
+                      targetId={item.id}
+                      reactions={workspace.reactions}
+                      myUserId={workspace.profile.id}
+                      canReact={!isMe && Boolean(workspace.partner)}
+                      onToggleReaction={onToggleReaction}
+                    />
+                  </div>
                 </article>
               );
             })}

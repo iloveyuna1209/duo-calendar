@@ -64,6 +64,28 @@ export type VisibilityMode = 'pair' | 'private';
 export type IllustrationVariant = 'dual' | 'solo';
 export type QuoteStyle = 'motivation_warm' | 'pun';
 
+export type ReactionTargetType = 'interaction' | 'task' | 'entry';
+export type ReactionCode =
+  | 'heart'
+  | 'hug'
+  | 'clap'
+  | 'sparkle'
+  | 'laugh'
+  | 'fire'
+  | 'cry'
+  | 'thumbs_up';
+
+export interface ItemReaction {
+  id: string;
+  room_id: string;
+  entry_date: string;
+  target_type: ReactionTargetType;
+  target_id: string;
+  user_id: string;
+  reaction_code: ReactionCode;
+  created_at: string;
+}
+
 export type MemoirCoverThemeId =
   | 'terracotta'
   | 'forest'

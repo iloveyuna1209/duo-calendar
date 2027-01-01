@@ -5,9 +5,12 @@ import type {
   DailyTask,
   DayMemoirRecord,
   InteractionItem,
+  ItemReaction,
   MemoirCoverDesign,
   MoodCode,
   QuoteStyle,
+  ReactionCode,
+  ReactionTargetType,
   RoomInfo,
   UserProfile,
   UserStatusCode,
@@ -38,6 +41,7 @@ export interface DuoWorkspaceState {
   myIllustration: DailyIllustration | null;
   partnerIllustration: DailyIllustration | null;
   interactions: InteractionItem[];
+  reactions: ItemReaction[];
   latestPoke: InteractionItem | null;
   tasks: DailyTask[];
   partnerTasks: DailyTask[];
@@ -380,6 +384,7 @@ export function createDefaultDemoState(): DuoWorkspaceState {
     },
     partnerIllustration: partnerBundle.partnerIllustration,
     interactions: [partnerBundle.welcomeCheer],
+    reactions: [],
     latestPoke: null,
     tasks: [
       {
@@ -437,6 +442,7 @@ export function loadDemoState(): DuoWorkspaceState {
       partner: parsed.partner === undefined ? defaults.partner : parsed.partner,
       room: parsed.room === undefined ? defaults.room : parsed.room,
       anniversaries: Array.isArray(parsed.anniversaries) ? parsed.anniversaries : [],
+      reactions: Array.isArray(parsed.reactions) ? parsed.reactions : [],
       // Drop dead blob: URLs that cannot survive page reload
       characterSheetSignedUrl: parsed.characterSheetSignedUrl?.startsWith('blob:')
         ? null
@@ -598,11 +604,12 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
     hydrateIllustration(partnerIllusRow),
   ]);
 
-  // 6. Load today's interactions & latest poke across the room (for turn-taking poke rule)
+  // 6. Load today's interactions, reactions & latest poke across the room
   let interactions: InteractionItem[] = [];
+  let reactions: ItemReaction[] = [];
   let latestPoke: InteractionItem | null = null;
   if (room) {
-    const [{ data: intRows }, { data: lastPokeRow }] = await Promise.all([
+    const [{ data: intRows }, { data: reactRows }, { data: lastPokeRow }] = await Promise.all([
       supabase
         .from('interactions')
         .select('*')
@@ -610,6 +617,12 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
         .eq('entry_date', today)
         .order('created_at', { ascending: false })
         .limit(40),
+      supabase
+        .from('item_reactions')
+        .select('*')
+        .eq('room_id', room.id)
+        .eq('entry_date', today)
+        .order('created_at', { ascending: true }),
       supabase
         .from('interactions')
         .select('*')
@@ -629,6 +642,7 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
         return item;
       }),
     );
+    reactions = (reactRows ?? []) as ItemReaction[];
     latestPoke = (lastPokeRow as InteractionItem | null) ?? null;
   }
 
@@ -673,6 +687,7 @@ export async function fetchSupabaseWorkspace(userId: string): Promise<DuoWorkspa
     myIllustration,
     partnerIllustration,
     interactions,
+    reactions,
     latestPoke,
     tasks,
     partnerTasks,
@@ -878,6 +893,44 @@ export async function deleteRoomAnniversary(anniversaryId: string): Promise<void
     .delete()
     .eq('id', anniversaryId);
   if (error) throw new Error(error.message);
+}
+
+export async function toggleItemReaction(params: {
+  roomId: string;
+  entryDate: string;
+  targetType: ReactionTargetType;
+  targetId: string;
+  userId: string;
+  reactionCode: ReactionCode;
+  currentlyReacted: boolean;
+}): Promise<ItemReaction | null> {
+  if (!supabase) return null;
+  if (params.currentlyReacted) {
+    const { error } = await supabase
+      .from('item_reactions')
+      .delete()
+      .eq('target_type', params.targetType)
+      .eq('target_id', params.targetId)
+      .eq('user_id', params.userId)
+      .eq('reaction_code', params.reactionCode);
+    if (error) throw new Error(error.message);
+    return null;
+  }
+
+  const { data, error } = await supabase
+    .from('item_reactions')
+    .insert({
+      room_id: params.roomId,
+      entry_date: params.entryDate,
+      target_type: params.targetType,
+      target_id: params.targetId,
+      user_id: params.userId,
+      reaction_code: params.reactionCode,
+    })
+    .select('*')
+    .single();
+  if (error) throw new Error(error.message);
+  return data as ItemReaction;
 }
 
 export function getTomorrowIsoLocal(now: Date = new Date()): string {

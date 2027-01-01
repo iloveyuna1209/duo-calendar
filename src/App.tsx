@@ -9,6 +9,8 @@ import {
   type MemoirCoverDesign,
   type MoodCode,
   type QuoteStyle,
+  type ReactionCode,
+  type ReactionTargetType,
   type UserStatusCode,
   type ViewMode,
 } from './core/models';
@@ -30,6 +32,7 @@ import {
   invokeRecordAction,
   loadDemoState,
   saveDemoState,
+  toggleItemReaction,
   updateProfileFields,
   uploadAndGenerateCharacterSheet,
   uploadDoodleAndSend,
@@ -254,6 +257,9 @@ export function App() {
           refreshCloudWorkspace(userId);
         },
       )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'item_reactions' }, () => {
+        refreshCloudWorkspace(userId);
+      })
       .subscribe();
 
     return () => {
@@ -792,6 +798,7 @@ export function App() {
         partnerTasks: [],
         partnerEntry: null,
         interactions: [],
+        reactions: [],
         latestPoke: null,
       }));
       showToast('已解除雙人連動，回到單人獨立年曆模式');
@@ -987,6 +994,94 @@ export function App() {
     }
   };
 
+  const handleToggleReaction = async (
+    targetType: ReactionTargetType,
+    targetId: string,
+    code: ReactionCode,
+  ) => {
+    const myId = workspace.profile.id;
+    const existing = workspace.reactions.find(
+      (r) =>
+        r.target_type === targetType &&
+        r.target_id === targetId &&
+        r.user_id === myId &&
+        r.reaction_code === code,
+    );
+
+    if (isDemo) {
+      mutateDemo((prev) => {
+        const nextReactions = existing
+          ? prev.reactions.filter((r) => r.id !== existing.id)
+          : [
+              ...prev.reactions,
+              {
+                id: `react-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                room_id: prev.room?.id ?? 'demo-room',
+                entry_date: todayIso,
+                target_type: targetType,
+                target_id: targetId,
+                user_id: myId,
+                reaction_code: code,
+                created_at: new Date().toISOString(),
+              },
+            ];
+        return { ...prev, reactions: nextReactions };
+      });
+      return;
+    }
+
+    if (!workspace.room) {
+      showToast('完成雙人連動後就可以互相按表情囉！');
+      return;
+    }
+
+    const tempId = `temp-react-${Date.now()}`;
+    setWorkspace((prev) => {
+      if (!prev) return prev;
+      const nextReactions = existing
+        ? prev.reactions.filter((r) => r.id !== existing.id)
+        : [
+            ...prev.reactions,
+            {
+              id: tempId,
+              room_id: workspace.room!.id,
+              entry_date: todayIso,
+              target_type: targetType,
+              target_id: targetId,
+              user_id: myId,
+              reaction_code: code,
+              created_at: new Date().toISOString(),
+            },
+          ];
+      return { ...prev, reactions: nextReactions };
+    });
+
+    try {
+      const inserted = await toggleItemReaction({
+        roomId: workspace.room.id,
+        entryDate: todayIso,
+        targetType,
+        targetId,
+        userId: myId,
+        reactionCode: code,
+        currentlyReacted: Boolean(existing),
+      });
+      if (inserted) {
+        setWorkspace((prev) =>
+          prev
+            ? {
+                ...prev,
+                reactions: prev.reactions.map((r) => (r.id === tempId ? inserted : r)),
+              }
+            : prev,
+        );
+      }
+    } catch (e) {
+      showToast(`表情送出失敗：${String(e)}`);
+      await refreshCloudWorkspace(myId);
+    }
+  };
+
   const handleSendTestPush = async () => {
     try {
       await invokeRecordAction({ action: 'test_push' });
@@ -1027,6 +1122,7 @@ export function App() {
           onAddWin={handleAddWin}
           onDeleteWin={handleDeleteWin}
           onSaveEntry={handleSaveEntry}
+          onToggleReaction={handleToggleReaction}
           onSignOut={handleSignOut}
           onNavigate={(page) => {
             setActivePage(page);
@@ -1055,6 +1151,7 @@ export function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onSendCheer={handleSendCheer}
+          onToggleReaction={handleToggleReaction}
         />
       )}
 
