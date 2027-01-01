@@ -4,6 +4,7 @@ import {
   Flame,
   Hand,
   LogOut,
+  Maximize2,
   Palette,
   PenTool,
   Plus,
@@ -46,6 +47,10 @@ import quotesPunJson from '../data/quotes_pun.json';
 import quotesWarmJson from '../data/quotes_warm.json';
 import type { DuoWorkspaceState } from '../services/duoService';
 import { HandDrawnHeartSvg, MoodIcon, StatusIcon } from './CustomIcons';
+import {
+  IllustrationLightbox,
+  type IllustrationZoomTarget,
+} from './IllustrationLightbox';
 import { InstallBanner } from './InstallBanner';
 import { ReactionBar } from './ReactionBar';
 
@@ -217,6 +222,7 @@ export function CalendarHomeView({
   // One-shot bounce & burst animation right when poking partner mascot
   const [partnerBouncing, setPartnerBouncing] = useState(false);
   const [pokeBurstKey, setPokeBurstKey] = useState(0);
+  const [zoomTarget, setZoomTarget] = useState<IllustrationZoomTarget | null>(null);
   const pokeBounceTimerRef = useRef<number | null>(null);
   const pokeBurstTimerRef = useRef<number | null>(null);
 
@@ -323,6 +329,17 @@ export function CalendarHomeView({
     const { owner, isPartnerCard, theme, illustration, quote, compact } = opts;
     const effectiveStatus = resolveEffectiveStatus(owner, nowMs);
     const fallbackSrc = isPartnerCard ? '/images/demo-rabbit.svg' : '/images/demo-bear.svg';
+    const imageSrc = illustration?.signed_image_url || fallbackSrc;
+
+    const openZoom = () =>
+      setZoomTarget({
+        imageUrl: imageSrc,
+        ownerName: owner.display_name,
+        dateIso: todayIso,
+        quote,
+        bgHex: theme.bgHex,
+        bgGradientEndHex: theme.bgGradientEndHex,
+      });
 
     return (
       <section
@@ -376,13 +393,10 @@ export function CalendarHomeView({
         </div>
 
         {isPartnerCard ? (
-          <button
-            id="btn-poke-mascot"
-            type="button"
+          <div
             className={`vignette-stage ${partnerBouncing ? 'bouncing' : ''} ${
               waitingForPartnerPokeBack ? 'poke-locked' : ''
             }`}
-            onClick={handleTapPartnerMascot}
             style={{ color: theme.mutedInkHex }}
           >
             {pokeBurstKey > 0 && (
@@ -391,39 +405,74 @@ export function CalendarHomeView({
                 輕輕戳了 {owner.display_name} 一下！
               </span>
             )}
-            <img
-              src={illustration?.signed_image_url || fallbackSrc}
-              alt={`${owner.display_name} 的今日專屬手繪插畫`}
-              className="vignette-img"
-            />
-            <span className="poke-hint">
+            <button
+              type="button"
+              className="vignette-img-btn"
+              onClick={openZoom}
+              aria-label={`放大檢視 ${owner.display_name} 的今日插畫`}
+              title="點擊放大並儲存插畫"
+            >
+              <img
+                src={imageSrc}
+                alt={`${owner.display_name} 的今日專屬手繪插畫`}
+                className="vignette-img"
+              />
+              <span className="vignette-zoom-badge" aria-hidden="true">
+                <Maximize2 size={11} />
+              </span>
+            </button>
+            <button
+              id="btn-poke-mascot"
+              type="button"
+              className={`poke-action-pill ${
+                waitingForPartnerPokeBack ? 'locked' : partnerPokedMeWaitingReply ? 'incoming' : ''
+              }`}
+              onClick={handleTapPartnerMascot}
+              style={{
+                borderColor: partnerPokedMeWaitingReply
+                  ? `${theme.accentHex}66`
+                  : `${theme.inkHex}26`,
+                color: partnerPokedMeWaitingReply ? theme.accentHex : theme.mutedInkHex,
+              }}
+            >
               {waitingForPartnerPokeBack ? (
                 <>
                   <Hand size={11} />
-                  {compact ? '等待對方回戳中' : `已戳對方，等待 ${owner.display_name} 回戳後才能再戳`}
+                  {compact ? '等待對方回戳中' : `等待 ${owner.display_name} 回戳`}
                 </>
               ) : partnerPokedMeWaitingReply ? (
                 <>
                   <HandDrawnHeartSvg size={11} />
-                  {compact ? '對方戳你！點角色回戳' : `${owner.display_name} 戳了你一下！點角色回戳`}
+                  {compact ? `回戳${owner.display_name}` : `點此回戳 ${owner.display_name}`}
                 </>
               ) : (
                 <>
                   <HandDrawnHeartSvg size={11} />
                   {compact
-                    ? `點角色戳${owner.display_name}`
-                    : `點一下角色戳戳 ${owner.display_name}${todayPokes > 0 ? ` · 今日互動 ${todayPokes} 次` : ''}`}
+                    ? `戳一下${owner.display_name}`
+                    : `戳一下 ${owner.display_name}${todayPokes > 0 ? ` · 今日 ${todayPokes} 次` : ''}`}
                 </>
               )}
-            </span>
-          </button>
+            </button>
+          </div>
         ) : (
           <div className="vignette-stage" style={{ color: theme.mutedInkHex }}>
-            <img
-              src={illustration?.signed_image_url || fallbackSrc}
-              alt={`${owner.display_name} 的今日專屬手繪插畫`}
-              className="vignette-img"
-            />
+            <button
+              type="button"
+              className="vignette-img-btn"
+              onClick={openZoom}
+              aria-label={`放大檢視 ${owner.display_name} 的今日插畫`}
+              title="點擊放大並儲存插畫"
+            >
+              <img
+                src={imageSrc}
+                alt={`${owner.display_name} 的今日專屬手繪插畫`}
+                className="vignette-img"
+              />
+              <span className="vignette-zoom-badge" aria-hidden="true">
+                <Maximize2 size={11} />
+              </span>
+            </button>
             <span className="poke-hint">
               <Sparkles size={11} />
               {compact ? '我的今日插畫' : `${owner.display_name} 的專屬每日插畫`}
@@ -952,6 +1001,10 @@ export function CalendarHomeView({
           </div>
         )}
       </section>
+
+      {zoomTarget && (
+        <IllustrationLightbox target={zoomTarget} onClose={() => setZoomTarget(null)} />
+      )}
     </div>
   );
 }
