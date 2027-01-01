@@ -4,7 +4,6 @@ import {
   Flame,
   Hand,
   LogOut,
-  Maximize2,
   Palette,
   PenTool,
   Plus,
@@ -417,9 +416,6 @@ export function CalendarHomeView({
                 alt={`${owner.display_name} 的今日專屬手繪插畫`}
                 className="vignette-img"
               />
-              <span className="vignette-zoom-badge" aria-hidden="true">
-                <Maximize2 size={11} />
-              </span>
             </button>
             <button
               id="btn-poke-mascot"
@@ -469,9 +465,6 @@ export function CalendarHomeView({
                 alt={`${owner.display_name} 的今日專屬手繪插畫`}
                 className="vignette-img"
               />
-              <span className="vignette-zoom-badge" aria-hidden="true">
-                <Maximize2 size={11} />
-              </span>
             </button>
             <span className="poke-hint">
               <Sparkles size={11} />
