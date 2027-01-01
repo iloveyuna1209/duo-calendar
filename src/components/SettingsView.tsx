@@ -853,7 +853,7 @@ export function SettingsView({
       <CollapsibleSection
         icon={<Smartphone size={16} />}
         title="iOS 桌面小工具（Scriptable）"
-        summary={profile.widget_sync_code ? 'v2.1 · 已就緒' : '未產生'}
+        summary={profile.widget_sync_code ? 'v2.2 · 已就緒' : '未產生'}
         isOpen={Boolean(openSections.widget)}
         onToggle={() => toggleSection('widget')}
       >
@@ -899,15 +899,40 @@ export function SettingsView({
           onClick={handleCopyScriptableCode}
         >
           <Code2 size={16} />
-          一鍵複製專屬 Scriptable 腳本（v2.1）
+          一鍵複製專屬 Scriptable 腳本（v2.2）
         </button>
 
         <div className="cutoff-status-line" style={{ flexDirection: 'column', gap: 4 }}>
           <strong>安裝步驟（約 1 分鐘）：</strong>
           <span>1. App Store 下載免費 App「Scriptable」</span>
-          <span>2. 點上方按鈕複製 v2.1 腳本（已自動填入你的同步碼）</span>
+          <span>2. 點上方按鈕複製 v2.2 腳本（已自動填入你的同步碼）</span>
           <span>3. 打開 Scriptable → 新增腳本（或覆蓋舊腳本）→ 貼上並命名「雙人年曆」</span>
           <span>4. 桌面新增「Scriptable」小工具 → 選取「雙人年曆」（Parameter 可選填 dual / me / partner）</span>
+        </div>
+
+        {/* Tap Widget to Refresh & Auto-Return to Home Screen */}
+        <div className="reminder-divider" />
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+            點擊小工具立刻重整並自動回主畫面（iOS 捷徑）
+          </div>
+          <p className="section-hint">
+            v2.2 腳本已預設綁定名稱為「<strong>重整雙人年曆</strong>」的捷徑。建立以下 2 步捷徑後，點小工具就會背景刷新並自動退回主畫面：
+          </p>
+          <a
+            href="shortcuts://create-shortcut"
+            className="btn btn-secondary"
+            style={{ textDecoration: 'none' }}
+          >
+            <ExternalLink size={15} />
+            快速新增「重整雙人年曆」捷徑
+          </a>
+          <div className="cutoff-status-line" style={{ flexDirection: 'column', gap: 3 }}>
+            <span>1. 將捷徑命名為 <strong>重整雙人年曆</strong></span>
+            <span>2. 新增動作 1：搜尋 <strong>Scriptable</strong> → 選 <strong>Refresh All Widgets</strong></span>
+            <span>3. 新增動作 2：搜尋 <strong>前往主畫面</strong>（蘋果內建動作）→ 按「完成」</span>
+          </div>
         </div>
 
         {/* Quick launcher for optional 00:01 iOS Shortcuts Automation */}
