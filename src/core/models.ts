@@ -236,6 +236,7 @@ export interface UserProfile {
   daily_reminder_enabled?: boolean;
   daily_reminder_time?: string | null;
   quote_style?: QuoteStyle;
+  widget_sync_code?: string | null;
   onboarding_completed: boolean;
   latest_quote_text: string | null;
   show_lunar: boolean;

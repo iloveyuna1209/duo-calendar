@@ -75,6 +75,7 @@ export function createDemoPartnerBundle(todayIso = formatLocalIsoDate()): {
       app_bg_hex: '#F6F3EC',
       memoir_cover_title: null,
       quote_style: 'motivation_warm',
+      widget_sync_code: 'DEMOPART',
       onboarding_completed: true,
       latest_quote_text: null,
       show_lunar: true,
@@ -329,6 +330,7 @@ export function createDefaultDemoState(): DuoWorkspaceState {
       daily_reminder_enabled: true,
       daily_reminder_time: '08:30',
       quote_style: 'motivation_warm',
+      widget_sync_code: 'DUODEMO1',
       onboarding_completed: false,
       latest_quote_text: null,
       show_lunar: true,
@@ -788,6 +790,7 @@ export async function updateProfileFields(
     daily_reminder_enabled: boolean;
     daily_reminder_time: string;
     quote_style: QuoteStyle;
+    widget_sync_code: string;
     onboarding_completed: boolean;
     character_prompt_desc: string | null;
     latest_quote_text: string | null;

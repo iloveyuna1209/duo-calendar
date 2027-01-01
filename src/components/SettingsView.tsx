@@ -5,6 +5,7 @@ import {
   CalendarHeart,
   Camera,
   Clock,
+  Code2,
   Copy,
   Flame,
   Heart,
@@ -19,6 +20,7 @@ import {
   Send,
   Settings,
   Share2,
+  Smartphone,
   Sparkles,
   Trash2,
   UserPlus,
@@ -41,6 +43,14 @@ import {
   getWebPushStatus,
   type PushPermissionState,
 } from '../services/pushService';
+import { buildScriptableWidgetCode } from '../utils/scriptableWidgetTemplate';
+
+function generateWidgetSyncCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
 
 interface SettingsViewProps {
   workspace: DuoWorkspaceState;
@@ -58,6 +68,7 @@ interface SettingsViewProps {
     daily_reminder_time?: string;
     quote_style?: QuoteStyle;
     character_prompt_desc?: string | null;
+    widget_sync_code?: string;
     show_lunar?: boolean;
   }) => Promise<void>;
   onAddAnniversary: (title: string, date: string) => Promise<void>;
@@ -141,6 +152,7 @@ export function SettingsView({
   // Tomorrow pre-generated illustration status (22:00 cutoff guard + 1x/day manual reroll)
   const [tomorrowStatus, setTomorrowStatus] = useState<TomorrowIllustrationStatus | null>(null);
   const [rerollingTomorrow, setRerollingTomorrow] = useState(false);
+  const [rotatingWidgetCode, setRotatingWidgetCode] = useState(false);
 
   useEffect(() => {
     getWebPushStatus().then(setPushStatus);
@@ -415,6 +427,50 @@ export function SettingsView({
       onNotify(`已切換為「${label}」（今晚 22:00 排程後的新一日插畫將自動套用）`);
     } else {
       onNotify(`已切換為「${label}」（將於明天 ${tomorrowLabel} 起自動套用）`);
+    }
+  };
+
+  const handleCopyWidgetSyncCode = async () => {
+    const code = profile.widget_sync_code?.trim();
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      onNotify(`已複製小工具同步碼 ${code}`);
+    } catch {
+      onNotify(`小工具同步碼：${code}`);
+    }
+  };
+
+  const handleCopyScriptableCode = async () => {
+    const code = profile.widget_sync_code?.trim();
+    if (!code) {
+      onNotify('請先登入雲端帳號取得專屬小工具同步碼');
+      return;
+    }
+    const supabaseUrl =
+      (import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
+      'https://wggsuprukzeacbpguxjg.supabase.co';
+    const appUrl =
+      typeof window !== 'undefined' && window.location.origin.startsWith('http')
+        ? window.location.origin
+        : 'https://duo-calendar-two.vercel.app';
+    const script = buildScriptableWidgetCode({ syncCode: code, supabaseUrl, appUrl });
+    try {
+      await navigator.clipboard.writeText(script);
+      onNotify('已複製專屬 Scriptable 腳本！打開 Scriptable 新增腳本貼上即可');
+    } catch {
+      onNotify('瀏覽器阻擋自動複製，請再試一次或檢查剪貼簿權限');
+    }
+  };
+
+  const handleRotateWidgetSyncCode = async () => {
+    setRotatingWidgetCode(true);
+    try {
+      const nextCode = generateWidgetSyncCode();
+      await onUpdateProfile({ widget_sync_code: nextCode });
+      onNotify(`已重設小工具同步碼為 ${nextCode}（舊腳本需更新同步碼）`);
+    } finally {
+      setRotatingWidgetCode(false);
     }
   };
 
@@ -708,6 +764,70 @@ export function SettingsView({
             </span>
           </div>
         )}
+      </section>
+
+      {/* iOS Home Screen Widget (Scriptable) */}
+      <section className="section-card">
+        <div className="section-header">
+          <h2 className="section-title">
+            <Smartphone size={16} />
+            iOS 桌面小工具（Scriptable）
+          </h2>
+          <span className="section-hint">圖片・語錄・即時狀態</span>
+        </div>
+
+        <p className="section-hint">
+          透過免費的 iOS App「Scriptable」即可在 iPhone 主畫面擺放專屬年曆小工具（支援小／中／大尺寸與雙人並排），每 15–30 分鐘自動更新，點一下直接回到年曆。
+        </p>
+
+        <div className="invite-code-box">
+          <div>
+            <div style={{ fontSize: 11.5, color: '#8c3d1e', fontWeight: 600 }}>
+              我的專屬小工具同步碼（請勿外流）
+            </div>
+            <div className="invite-code-value">
+              {profile.widget_sync_code || '尚未產生'}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="複製小工具同步碼"
+              disabled={!profile.widget_sync_code}
+              onClick={handleCopyWidgetSyncCode}
+            >
+              <Copy size={16} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="重設小工具同步碼"
+              disabled={rotatingWidgetCode}
+              onClick={handleRotateWidgetSyncCode}
+            >
+              <RefreshCw size={16} className={rotatingWidgetCode ? 'spin' : ''} />
+            </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!profile.widget_sync_code}
+          onClick={handleCopyScriptableCode}
+        >
+          <Code2 size={16} />
+          一鍵複製專屬 Scriptable 腳本（已自動填入同步碼）
+        </button>
+
+        <div className="cutoff-status-line" style={{ flexDirection: 'column', gap: 4 }}>
+          <strong>安裝步驟（約 1 分鐘）：</strong>
+          <span>1. App Store 下載免費 App「Scriptable」</span>
+          <span>2. 點上方「一鍵複製專屬 Scriptable 腳本」</span>
+          <span>3. 打開 Scriptable → 右上角「＋」→ 貼上腳本並命名「雙人年曆」</span>
+          <span>4. iPhone 桌面長按 → 新增「Scriptable」小工具（推薦中尺寸）→ 選取剛剛的腳本即可（Parameter 可選填 dual / me / partner）</span>
+        </div>
       </section>
 
       {/* Application Background Color Selector */}
