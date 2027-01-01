@@ -2,12 +2,13 @@
  * Generates a ready-to-paste iOS Scriptable Widget script pre-filled with the user's
  * personal `widget_sync_code`, Supabase Edge Function URL, and DuoCalendar PWA URL.
  *
- * Displays strictly:
- *   1. Daily mascot illustration (transparent PNG, locally cached for offline resilience)
- *   2. Daily quote
- *   3. Live status pill (self / partner)
+ * Displays:
+ *   1. Gregorian date + Traditional Chinese Lunar date (syncs with `show_lunar`)
+ *   2. Daily mascot illustration (transparent PNG, locally cached with date-rollover invalidation)
+ *   3. Daily quote
  *
- * Supports Small, Medium (dual side-by-side or solo horizontal), and Large iOS widgets.
+ * Background color syncs directly with the user's chosen `app_bg_hex` in App Settings.
+ * Refresh schedule pins precisely to 00:00:15 local midnight so new-day art rolls over automatically.
  * Optional iOS Widget Parameter: "dual" | "me" | "partner"
  */
 export function buildScriptableWidgetCode(params: {
@@ -20,11 +21,14 @@ export function buildScriptableWidgetCode(params: {
   const cleanAppUrl = appUrl.replace(/\/+$/, '');
 
   return `// 雙人互動年曆 · iOS Scriptable 桌面小工具
-// 只呈現：今日專屬插畫 ＋ 每日語錄 ＋ 即時狀態
+// 呈現：日期＋農曆 ＋ 今日專屬插畫 ＋ 每日語錄（底色與 App 設定背景連動，跨日 00:00 自動重整）
 // 選填：長按小工具 → 編輯小工具 → Parameter 可輸入 "dual"、"me" 或 "partner"
 
 const SYNC_CODE = ${JSON.stringify(syncCode)};
-const FEED_URL = ${JSON.stringify(`${cleanSupabaseUrl}/functions/v1/widget-feed`)} + "?code=" + encodeURIComponent(SYNC_CODE);
+const FEED_BASE_URL = ${JSON.stringify(`${cleanSupabaseUrl}/functions/v1/widget-feed`)} + "?code=" + encodeURIComponent(SYNC_CODE);
+// iOS 系統限制第三方小工具無法直接喚起主畫面 PWA（填網址一律會開 Safari），
+// 預設為 false 避免誤開 Safari 分頁；若想點小工具直接開網頁版可改為 true
+const OPEN_SAFARI_ON_TAP = false;
 const APP_URL = ${JSON.stringify(cleanAppUrl)};
 
 const fm = FileManager.local();
@@ -32,17 +36,42 @@ const cacheDir = fm.joinPath(fm.cacheDirectory(), "duo_calendar_widget");
 if (!fm.fileExists(cacheDir)) fm.createDirectory(cacheDir);
 const jsonCachePath = fm.joinPath(cacheDir, "snapshot.json");
 
+function getLocalTodayIso(now = new Date()) {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return y + "-" + m + "-" + d;
+}
+
+function computeNextRefreshDate(now = new Date()) {
+  // Pin refresh precisely to 00:00:15 local midnight so new-day art & quote flip right after 00:00
+  const nextMidnight = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    0,
+    0,
+    15
+  );
+  // Hourly daytime refresh to pick up background color / reroll updates without exhausting iOS daily budget
+  const hourlyNext = new Date(now.getTime() + 60 * 60 * 1000);
+  return new Date(Math.min(nextMidnight.getTime(), hourlyNext.getTime()));
+}
+
 async function fetchSnapshot() {
+  const localToday = getLocalTodayIso();
   try {
-    const req = new Request(FEED_URL);
+    // Cache-busting timestamp guarantees fresh data right after midnight rollover
+    const req = new Request(FEED_BASE_URL + "&_d=" + localToday + "&_t=" + Date.now());
     req.timeoutInterval = 15;
+    req.headers = { "Cache-Control": "no-cache" };
     const data = await req.loadJSON();
     if (data && data.me) {
       fm.writeString(jsonCachePath, JSON.stringify(data));
       return data;
     }
   } catch (e) {
-    // Fallback to last cached snapshot when offline
+    // Fallback to cached snapshot only when offline
   }
   if (fm.fileExists(jsonCachePath)) {
     try {
@@ -58,7 +87,6 @@ async function loadCachedImage(url, cacheKey) {
   const metaPath = fm.joinPath(cacheDir, cacheKey + ".url");
   try {
     const prevUrl = fm.fileExists(metaPath) ? fm.readString(metaPath) : "";
-    // Signed URL path before ?token= changes whenever a new day's PNG is generated
     const stableId = url.split("?")[0];
     if (prevUrl === stableId && fm.fileExists(imgPath)) {
       return fm.readImage(imgPath);
@@ -77,39 +105,36 @@ async function loadCachedImage(url, cacheKey) {
   return null;
 }
 
-function addStatusBadge(parent, label, dotHex, inkHex, fontSize) {
-  const pill = parent.addStack();
-  pill.layoutHorizontally();
-  pill.centerAlignContent();
-  pill.spacing = 4;
-  pill.setPadding(2, 7, 2, 7);
-  pill.cornerRadius = 999;
-  pill.backgroundColor = new Color(inkHex, 0.08);
-
-  const dot = pill.addText("●");
-  dot.font = Font.systemFont(Math.max(6, fontSize - 3));
-  dot.textColor = new Color(dotHex || "#4E9F6E");
-
-  const txt = pill.addText(label || "有空");
-  txt.font = Font.mediumSystemFont(fontSize);
-  txt.textColor = new Color(inkHex, 0.9);
-  txt.lineLimit = 1;
+function buildDateSubtitle(dateInfo) {
+  if (!dateInfo) return "";
+  const parts = [];
+  if (dateInfo.weekdayZh) parts.push(dateInfo.weekdayZh);
+  if (dateInfo.showLunar && dateInfo.lunarText) parts.push(dateInfo.lunarText);
+  return parts.join(" · ");
 }
 
-async function renderSoloCard(container, card, dateInfo, imgKey, opts) {
-  const { imgSize, quoteSize, nameSize, horizontal, quoteLines } = opts;
+async function renderSoloCard(container, card, theme, dateInfo, imgKey, opts) {
+  const { imgSize, quoteSize, dateSize, subSize, horizontal, quoteLines, showCardChrome, showName } = opts;
   const img = await loadCachedImage(card.illustrationUrl, imgKey);
 
-  container.backgroundColor = new Color(card.bgHex || "#FDFCF9");
-  container.cornerRadius = 16;
-  container.borderWidth = 1;
-  container.borderColor = new Color(card.inkHex || "#1F1F1F", 0.08);
+  const inkColor = new Color(theme.inkHex || "#1F1F1F");
+  const mutedColor = new Color(theme.mutedInkHex || "#6E6A63");
+  const dateSub = buildDateSubtitle(dateInfo);
+
+  if (showCardChrome) {
+    container.backgroundColor = theme.isDark
+      ? new Color("#FFFFFF", 0.08)
+      : new Color("#FFFFFF", 0.62);
+    container.cornerRadius = 15;
+    container.borderWidth = 1;
+    container.borderColor = new Color(theme.inkHex || "#1F1F1F", 0.08);
+  }
 
   if (horizontal) {
     container.layoutHorizontally();
     container.centerAlignContent();
-    container.setPadding(10, 12, 10, 12);
-    container.spacing = 12;
+    container.setPadding(10, 14, 10, 14);
+    container.spacing = 14;
 
     const leftCol = container.addStack();
     leftCol.layoutVertically();
@@ -124,53 +149,74 @@ async function renderSoloCard(container, card, dateInfo, imgKey, opts) {
     rightCol.layoutVertically();
     rightCol.spacing = 6;
 
-    const topRow = rightCol.addStack();
-    topRow.layoutHorizontally();
-    topRow.centerAlignContent();
-    topRow.spacing = 6;
+    // Date + Lunar header
+    if (dateInfo) {
+      const dateRow = rightCol.addStack();
+      dateRow.layoutHorizontally();
+      dateRow.bottomAlignContent();
+      dateRow.spacing = 6;
 
-    const nameTxt = topRow.addText(card.name || "我");
-    nameTxt.font = Font.semiboldSystemFont(nameSize);
-    nameTxt.textColor = new Color(card.inkHex || "#1F1F1F");
-    nameTxt.lineLimit = 1;
+      const dayTxt = dateRow.addText(dateInfo.monthShort + " " + dateInfo.dayNumber);
+      dayTxt.font = Font.boldSystemFont(dateSize);
+      dayTxt.textColor = inkColor;
 
-    addStatusBadge(topRow, card.statusLabel, card.statusColorHex, card.inkHex || "#1F1F1F", nameSize - 1);
+      if (dateSub) {
+        const subTxt = dateRow.addText(dateSub);
+        subTxt.font = Font.mediumSystemFont(subSize);
+        subTxt.textColor = mutedColor;
+        subTxt.lineLimit = 1;
+        subTxt.minimumScaleFactor = 0.8;
+      }
+    }
 
     const quote = rightCol.addText(card.quoteText || "");
     quote.font = Font.regularSystemFont(quoteSize);
-    quote.textColor = new Color(card.inkHex || "#1F1F1F");
+    quote.textColor = inkColor;
     quote.lineLimit = quoteLines;
     quote.minimumScaleFactor = 0.78;
-
-    if (dateInfo) {
-      const meta = rightCol.addText(dateInfo.monthShort + " " + dateInfo.dayNumber + " · " + dateInfo.weekdayZh);
-      meta.font = Font.mediumSystemFont(10);
-      meta.textColor = new Color(card.mutedInkHex || "#6E6A63");
-    }
     return;
   }
 
+  // Vertical layout (Small solo / Large solo / Dual side-by-side columns)
   container.layoutVertically();
   container.setPadding(8, 9, 8, 9);
-  container.spacing = 4;
+  container.spacing = 3;
 
-  // Top bar: Name + Status Pill
+  // Top header: Date + Lunar (or Name in dual mode)
   const head = container.addStack();
   head.layoutHorizontally();
   head.centerAlignContent();
   head.spacing = 4;
 
-  const nameTxt = head.addText(card.name || "我");
-  nameTxt.font = Font.semiboldSystemFont(nameSize);
-  nameTxt.textColor = new Color(card.inkHex || "#1F1F1F");
-  nameTxt.lineLimit = 1;
-
-  head.addSpacer();
-  addStatusBadge(head, card.statusLabel, card.statusColorHex, card.inkHex || "#1F1F1F", Math.max(9, nameSize - 1));
+  if (showName) {
+    const nameTxt = head.addText(card.name || "我");
+    nameTxt.font = Font.semiboldSystemFont(subSize);
+    nameTxt.textColor = mutedColor;
+    nameTxt.lineLimit = 1;
+    head.addSpacer();
+    if (dateInfo && dateInfo.showLunar && dateInfo.lunarText) {
+      const lunTxt = head.addText(dateInfo.lunarText);
+      lunTxt.font = Font.mediumSystemFont(Math.max(9, subSize - 1));
+      lunTxt.textColor = mutedColor;
+      lunTxt.lineLimit = 1;
+    }
+  } else if (dateInfo) {
+    const dayTxt = head.addText(dateInfo.monthShort + " " + dateInfo.dayNumber);
+    dayTxt.font = Font.boldSystemFont(dateSize);
+    dayTxt.textColor = inkColor;
+    head.addSpacer();
+    if (dateSub) {
+      const rightMeta = head.addText(dateInfo.showLunar && dateInfo.lunarText ? dateInfo.lunarText : dateInfo.weekdayZh);
+      rightMeta.font = Font.mediumSystemFont(subSize);
+      rightMeta.textColor = mutedColor;
+      rightMeta.lineLimit = 1;
+      rightMeta.minimumScaleFactor = 0.8;
+    }
+  }
 
   container.addSpacer(2);
 
-  // Center illustration
+  // Center transparent illustration
   const imgRow = container.addStack();
   imgRow.layoutHorizontally();
   imgRow.addSpacer();
@@ -189,7 +235,7 @@ async function renderSoloCard(container, card, dateInfo, imgKey, opts) {
   qRow.addSpacer();
   const quote = qRow.addText(card.quoteText || "");
   quote.font = Font.regularSystemFont(quoteSize);
-  quote.textColor = new Color(card.inkHex || "#1F1F1F");
+  quote.textColor = inkColor;
   quote.centerAlignText();
   quote.lineLimit = quoteLines;
   quote.minimumScaleFactor = 0.72;
@@ -198,8 +244,10 @@ async function renderSoloCard(container, card, dateInfo, imgKey, opts) {
 
 async function createWidget() {
   const widget = new ListWidget();
-  widget.url = APP_URL;
-  widget.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
+  if (OPEN_SAFARI_ON_TAP) {
+    widget.url = APP_URL;
+  }
+  widget.refreshAfterDate = computeNextRefreshDate(new Date());
 
   const data = await fetchSnapshot();
   if (!data || !data.me) {
@@ -212,6 +260,15 @@ async function createWidget() {
     return widget;
   }
 
+  // Always sync Widget background color & ink contrast with user's App Background Color setting
+  const appTheme = {
+    bgHex: data.appBgHex || "#F6F3EC",
+    inkHex: data.appInkHex || "#1F1F1F",
+    mutedInkHex: data.appMutedInkHex || "#6E6A63",
+    isDark: Boolean(data.appIsDark),
+  };
+  widget.backgroundColor = new Color(appTheme.bgHex);
+
   const family = config.widgetFamily || "medium";
   const paramMode = (args.widgetParameter || "").trim().toLowerCase();
   let mode = ["dual", "me", "partner"].includes(paramMode) ? paramMode : (data.viewMode || "dual");
@@ -221,65 +278,93 @@ async function createWidget() {
     monthShort: data.monthShort || "",
     dayNumber: data.dayNumber || "",
     weekdayZh: data.weekdayZh || "",
+    lunarText: data.lunarText || "",
+    showLunar: data.showLunar !== false,
   };
 
   if (family === "small") {
     const card = mode === "partner" && data.partner ? data.partner : data.me;
     const key = mode === "partner" && data.partner ? "partner_" + data.entryDate : "me_" + data.entryDate;
-    widget.backgroundColor = new Color(card.bgHex || "#FDFCF9");
     widget.setPadding(4, 4, 4, 4);
     const box = widget.addStack();
-    box.size = new Size(0, 0);
-    await renderSoloCard(box, card, dateInfo, key, {
+    await renderSoloCard(box, card, appTheme, dateInfo, key, {
       imgSize: 74,
       quoteSize: 11,
-      nameSize: 11,
+      dateSize: 12,
+      subSize: 9.5,
       horizontal: false,
       quoteLines: 2,
+      showCardChrome: false,
+      showName: false,
     });
     return widget;
   }
 
   if (mode === "dual" && data.partner) {
-    widget.backgroundColor = new Color(data.appBgHex || "#F6F3EC");
     widget.setPadding(8, 8, 8, 8);
+    widget.spacing = 5;
+
+    // Shared top date + lunar bar across both partner cards
+    const topBar = widget.addStack();
+    topBar.layoutHorizontally();
+    topBar.centerAlignContent();
+    topBar.setPadding(0, 4, 0, 4);
+
+    const dateTitle = topBar.addText(dateInfo.monthShort + " " + dateInfo.dayNumber);
+    dateTitle.font = Font.boldSystemFont(family === "large" ? 14 : 12);
+    dateTitle.textColor = new Color(appTheme.inkHex);
+
+    topBar.addSpacer();
+
+    const dateSub = topBar.addText(buildDateSubtitle(dateInfo));
+    dateSub.font = Font.mediumSystemFont(family === "large" ? 11.5 : 10);
+    dateSub.textColor = new Color(appTheme.mutedInkHex);
+
     const row = widget.addStack();
     row.layoutHorizontally();
     row.spacing = 8;
 
     const isLarge = family === "large";
     const leftCard = row.addStack();
-    await renderSoloCard(leftCard, data.me, null, "me_" + data.entryDate, {
-      imgSize: isLarge ? 132 : 70,
+    await renderSoloCard(leftCard, data.me, appTheme, null, "me_" + data.entryDate, {
+      imgSize: isLarge ? 124 : 62,
       quoteSize: isLarge ? 13 : 10.5,
-      nameSize: isLarge ? 12 : 10.5,
+      dateSize: 12,
+      subSize: isLarge ? 11.5 : 10,
       horizontal: false,
       quoteLines: isLarge ? 4 : 2,
+      showCardChrome: true,
+      showName: true,
     });
 
     const rightCard = row.addStack();
-    await renderSoloCard(rightCard, data.partner, null, "partner_" + data.entryDate, {
-      imgSize: isLarge ? 132 : 70,
+    await renderSoloCard(rightCard, data.partner, appTheme, null, "partner_" + data.entryDate, {
+      imgSize: isLarge ? 124 : 62,
       quoteSize: isLarge ? 13 : 10.5,
-      nameSize: isLarge ? 12 : 10.5,
+      dateSize: 12,
+      subSize: isLarge ? 11.5 : 10,
       horizontal: false,
       quoteLines: isLarge ? 4 : 2,
+      showCardChrome: true,
+      showName: true,
     });
     return widget;
   }
 
-  // Solo medium or large
+  // Solo Medium (horizontal) or Large (vertical)
   const card = mode === "partner" && data.partner ? data.partner : data.me;
   const key = mode === "partner" && data.partner ? "partner_" + data.entryDate : "me_" + data.entryDate;
-  widget.backgroundColor = new Color(card.bgHex || "#FDFCF9");
   widget.setPadding(6, 6, 6, 6);
   const box = widget.addStack();
-  await renderSoloCard(box, card, dateInfo, key, {
-    imgSize: family === "large" ? 168 : 108,
-    quoteSize: family === "large" ? 15 : 13.5,
-    nameSize: family === "large" ? 14 : 13,
+  await renderSoloCard(box, card, appTheme, dateInfo, key, {
+    imgSize: family === "large" ? 168 : 112,
+    quoteSize: family === "large" ? 15.5 : 14,
+    dateSize: family === "large" ? 18 : 15,
+    subSize: family === "large" ? 12 : 11,
     horizontal: family === "medium",
     quoteLines: family === "large" ? 4 : 3,
+    showCardChrome: false,
+    showName: false,
   });
   return widget;
 }

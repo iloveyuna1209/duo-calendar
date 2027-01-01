@@ -773,11 +773,11 @@ export function SettingsView({
             <Smartphone size={16} />
             iOS 桌面小工具（Scriptable）
           </h2>
-          <span className="section-hint">圖片・語錄・即時狀態</span>
+          <span className="section-hint">圖片・語錄・農曆・底色連動</span>
         </div>
 
         <p className="section-hint">
-          透過免費的 iOS App「Scriptable」即可在 iPhone 主畫面擺放專屬年曆小工具（支援小／中／大尺寸與雙人並排），每 15–30 分鐘自動更新，點一下直接回到年曆。
+          透過免費的 iOS App「Scriptable」即可在 iPhone 主畫面擺放專屬年曆小工具（底色自動跟隨你的應用程式背景底色，並於每日跨日 00:00 自動重整最新插畫與語錄）。
         </p>
 
         <div className="invite-code-box">

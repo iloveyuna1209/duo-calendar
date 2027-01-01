@@ -92,6 +92,42 @@ export function isWinterSolsticeIso(dateIso: string): boolean {
   return d === getWinterSolsticeDay(y);
 }
 
+const LUNAR_MONTH_NAMES = [
+  "",
+  "正月",
+  "二月",
+  "三月",
+  "四月",
+  "五月",
+  "六月",
+  "七月",
+  "八月",
+  "九月",
+  "十月",
+  "十一月",
+  "十二月",
+] as const;
+const LUNAR_DAY_TENS = ["初", "十", "廿", "三"] as const;
+const LUNAR_DAY_ONES = ["十", "一", "二", "三", "四", "五", "六", "七", "八", "九"] as const;
+
+export function formatLunarIsoTraditional(dateIso: string): string | null {
+  const lunar = solarIsoToLunar(dateIso);
+  if (!lunar) return null;
+  const prefix = lunar.isLeapMonth ? "閏" : "";
+  const mStr = `${prefix}${LUNAR_MONTH_NAMES[lunar.month]}`;
+  let dStr: string;
+  if (lunar.day === 10) {
+    dStr = "初十";
+  } else if (lunar.day === 20) {
+    dStr = "二十";
+  } else if (lunar.day === 30) {
+    dStr = "三十";
+  } else {
+    dStr = `${LUNAR_DAY_TENS[Math.floor(lunar.day / 10)]}${LUNAR_DAY_ONES[lunar.day % 10]}`;
+  }
+  return `${mStr}${dStr}`;
+}
+
 export function resolveLunarHolidayTag(dateIso: string): string | null {
   const lunar = solarIsoToLunar(dateIso);
   if (!lunar || lunar.isLeapMonth) return null;

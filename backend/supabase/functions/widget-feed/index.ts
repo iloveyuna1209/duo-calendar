@@ -1,5 +1,9 @@
 import { corsHeaders, errorResponse, jsonResponse } from "../_shared/cors.ts";
-import { isWinterSolsticeIso, resolveLunarHolidayTag } from "../_shared/lunar.ts";
+import {
+  formatLunarIsoTraditional,
+  isWinterSolsticeIso,
+  resolveLunarHolidayTag,
+} from "../_shared/lunar.ts";
 import { getServiceClient } from "../_shared/supabase.ts";
 
 const DEFAULT_APP_URL = "https://duo-calendar-two.vercel.app";
@@ -119,6 +123,22 @@ function resolveHolidayTag(params: {
   return resolveLunarHolidayTag(dateIso);
 }
 
+function resolveContrastColors(bgHexInput: string | null | undefined, fallbackHex: string) {
+  const bgHex =
+    bgHexInput && /^#[0-9A-Fa-f]{6}$/.test(bgHexInput) ? bgHexInput.toUpperCase() : fallbackHex;
+  const r = parseInt(bgHex.slice(1, 3), 16) || 246;
+  const g = parseInt(bgHex.slice(3, 5), 16) || 243;
+  const b = parseInt(bgHex.slice(5, 7), 16) || 236;
+  const isDark = 0.299 * r + 0.587 * g + 0.114 * b < 140;
+  return {
+    bgHex,
+    inkHex: isDark ? "#F9F7F2" : "#1F1F1F",
+    mutedInkHex: isDark ? "#C8C4BC" : "#6E6A63",
+    accentHex: isDark ? "#F2C96B" : "#E88D67",
+    isDark,
+  };
+}
+
 function resolveCardColors(customBgHex: string | null | undefined, holidayTag: string | null) {
   if (holidayTag && HOLIDAY_THEME_MAP[holidayTag]) {
     const t = HOLIDAY_THEME_MAP[holidayTag];
@@ -130,16 +150,12 @@ function resolveCardColors(customBgHex: string | null | undefined, holidayTag: s
       holidayLabel: t.name,
     };
   }
-  const bgHex = customBgHex && /^#[0-9A-Fa-f]{6}$/.test(customBgHex) ? customBgHex : "#FDFCF9";
-  const r = parseInt(bgHex.slice(1, 3), 16) || 253;
-  const g = parseInt(bgHex.slice(3, 5), 16) || 252;
-  const b = parseInt(bgHex.slice(5, 7), 16) || 249;
-  const isDark = 0.299 * r + 0.587 * g + 0.114 * b < 140;
+  const c = resolveContrastColors(customBgHex, "#FDFCF9");
   return {
-    bgHex,
-    inkHex: isDark ? "#F9F7F2" : "#1F1F1F",
-    mutedInkHex: isDark ? "#C8C4BC" : "#6E6A63",
-    accentHex: isDark ? "#F2C96B" : "#E88D67",
+    bgHex: c.bgHex,
+    inkHex: c.inkHex,
+    mutedInkHex: c.mutedInkHex,
+    accentHex: c.accentHex,
     holidayLabel: null,
   };
 }
@@ -427,15 +443,23 @@ Deno.serve(async (req) => {
       : null;
 
     const effectiveViewMode = partner ? (me.widget_view_mode ?? "dual") : "me";
+    const appTheme = resolveContrastColors(me.app_bg_hex, "#F6F3EC");
+    const lunarText = formatLunarIsoTraditional(today.iso);
 
     return jsonResponse({
       entryDate: today.iso,
       monthShort: today.monthShort,
       dayNumber: today.dayNumber,
       weekdayZh: today.weekdayZh,
+      lunarText,
+      showLunar: me.show_lunar ?? true,
       appUrl: DEFAULT_APP_URL,
       viewMode: effectiveViewMode,
-      appBgHex: me.app_bg_hex ?? "#F6F3EC",
+      appBgHex: appTheme.bgHex,
+      appInkHex: appTheme.inkHex,
+      appMutedInkHex: appTheme.mutedInkHex,
+      appAccentHex: appTheme.accentHex,
+      appIsDark: appTheme.isDark,
       linkedDays: diffDaysInclusive(activeRoom?.linked_since_date ?? null, today.iso),
       me: meCard,
       partner: partnerCard,
