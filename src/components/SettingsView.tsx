@@ -932,7 +932,7 @@ export function SettingsView({
           </a>
         </div>
 
-        {/* Quick launcher for optional 00:01 iOS Shortcuts Automation */}
+        {/* Optional 00:01 iOS Shortcuts Auto-Refresh */}
         <div className="reminder-divider" />
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -940,33 +940,18 @@ export function SettingsView({
             選配：00:01 零延遲跨日自動重整（iOS 捷徑）
           </div>
           <p className="section-hint">
-            先一鍵取得「<strong>互動年曆每日更新</strong>」捷徑，再到捷徑「自動化」綁定每日 00:01 執行，跨日 1 分鐘內保證換上新圖與新語錄：
+            腳本本身已釘選 00:00:15 自動刷新；若想確保跨日 1 分鐘內零延遲換上新圖與新語錄，點下方按鈕加入「<strong>互動年曆每日更新</strong>」捷徑即可：
           </p>
-          <div className="btn-row">
-            <a
-              href="https://www.icloud.com/shortcuts/260ed709a4b64800b7ed30c87dbc25ca"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-secondary"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={15} />
-              取得「互動年曆每日更新」
-            </a>
-            <a
-              href="shortcuts://create-automation"
-              className="btn btn-secondary"
-              style={{ textDecoration: 'none' }}
-            >
-              <Clock size={15} />
-              前往建立自動化
-            </a>
-          </div>
-          <div className="cutoff-status-line" style={{ flexDirection: 'column', gap: 3 }}>
-            <span>1. 先點左側按鈕加入「<strong>互動年曆每日更新</strong>」捷徑</span>
-            <span>2. 點右側開啟自動化 → 選「特定時間」設 <strong>00:01</strong>、每天、勾選「立即執行」</span>
-            <span>3. 動作直接選擇「<strong>互動年曆每日更新</strong>」→ 按「完成」</span>
-          </div>
+          <a
+            href="https://www.icloud.com/shortcuts/260ed709a4b64800b7ed30c87dbc25ca"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-secondary"
+            style={{ textDecoration: 'none' }}
+          >
+            <ExternalLink size={15} />
+            一鍵取得「互動年曆每日更新」捷徑
+          </a>
         </div>
       </CollapsibleSection>
 
