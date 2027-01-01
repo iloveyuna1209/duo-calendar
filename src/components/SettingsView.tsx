@@ -663,7 +663,7 @@ export function SettingsView({
             <div className="cutoff-notice-text">
               {tomorrowStatus.rerollCount < 1 ? (
                 <>
-                  明日（{tomorrowLabel}）插畫已於 22:00 依「
+                  明日（{tomorrowLabel}）插畫已預先依「
                   {tomorrowStatus.quoteCategory === 'pun' ? '幹話語錄' : '暖心語錄'}
                   」繪製完成，預設將於後天（{dayAfterLabel}）起切換為「
                   {activeQuoteStyle === 'pun' ? '幹話語錄' : '暖心語錄'}」。

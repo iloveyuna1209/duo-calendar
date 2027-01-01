@@ -249,6 +249,179 @@ Output ONLY the English scene description.
   return `One cute hand-drawn mascot character enjoying a cozy encouraging moment with a warm drink and tiny sparkles${holidayNote}, centered on pure white background.`;
 }
 
+function buildFinalSoloImagePrompt(
+  sceneScript: string,
+  characterPromptDesc: string | null,
+): string {
+  const userTraitOverride = characterPromptDesc?.trim()
+    ? `\n- User Character Notes (HIGHEST PRIORITY — strictly obey all keep/exclude instructions): ${characterPromptDesc.trim()}`
+    : "";
+
+  return `
+Create a charming hand-drawn calendar vignette illustration of ONE solo character strictly matching the provided reference character sheet.
+Scene: ${sceneScript}
+
+Character Identity & Reference-Locking Rules:
+- Strictly preserve the EXACT character design, body silhouette, facial style, proportions, and ALL signature headgear/accessories drawn on the reference character sheet (do NOT omit or alter any hat, cap, ears, glasses, or markings already shown on the reference character, unless explicitly excluded in User Character Notes below).${userTraitOverride}
+
+Style & Technical Constraints:
+- Consistent crisp black felt-tip ink outlines with delicate hand-drawn line details, charming cozy notebook doodle aesthetic.
+- Soft white character fills with sparse, tasteful low-saturation warm pastel accents (no heavy background fills or solid diorama bases).
+- Isolated centered composition on a PURE SOLID WHITE background (#FFFFFF) with generous clean margins on all four sides.
+- ABSOLUTELY NO TEXT, NO LETTERS, NO NUMBERS, NO CHINESE CHARACTERS, NO SIGNATURES, NO WATERMARKS, NO BORDERS.
+`.trim();
+}
+
+function extractFinalImagePart(
+  genPayload: Record<string, unknown>,
+): { imgPart: { mimeType?: string; data?: string } | null; thoughtImagesSkipped: number } {
+  const candidates = (genPayload?.candidates ?? []) as Array<{
+    content?: {
+      parts?: Array<{
+        thought?: boolean;
+        inlineData?: { mimeType?: string; data?: string };
+      }>;
+    };
+  }>;
+  const outParts = candidates?.[0]?.content?.parts ?? [];
+  const thoughtImagesSkipped = outParts.filter(
+    (p) => p.thought && p.inlineData?.data,
+  ).length;
+  const finalImageParts = outParts.filter(
+    (p) => !p.thought && p.inlineData?.data,
+  );
+  const picked = finalImageParts[finalImageParts.length - 1]?.inlineData ?? null;
+  return { imgPart: picked, thoughtImagesSkipped };
+}
+
+async function persistSoloCutoutAndDb(params: {
+  supabase: ReturnType<typeof getServiceClient>;
+  entryDate: string;
+  ownerId: string;
+  quoteId: string | null;
+  quoteText: string;
+  holidayTag: string | null;
+  sceneScript: string;
+  imgPart: { mimeType?: string; data?: string };
+  modelUsed: string;
+  existingId?: string | null;
+  dryRun?: boolean;
+}): Promise<{
+  path?: string;
+  signedPreviewUrl?: string | null;
+  error?: string;
+}> {
+  const {
+    supabase,
+    entryDate,
+    ownerId,
+    quoteId,
+    quoteText,
+    holidayTag,
+    sceneScript,
+    imgPart,
+    modelUsed,
+    existingId = null,
+    dryRun = false,
+  } = params;
+
+  if (!imgPart.data) return { error: "Empty image payload" };
+  const rawBytes = decodeBase64ToBytes(imgPart.data);
+
+  let processedBytes = rawBytes;
+  let cutoutApplied = false;
+  try {
+    processedBytes = removeOuterWhiteFromImage(rawBytes, {
+      whiteThreshold: 232,
+      softFeatherRange: 20,
+      cropPadding: 12,
+    });
+    cutoutApplied = true;
+  } catch (cutoutErr) {
+    console.error("Cutout failed, falling back to raw image:", cutoutErr);
+  }
+
+  const rawExt = imgPart.mimeType === "image/jpeg" ? "jpg" : "png";
+  const rawContentType = imgPart.mimeType || "image/png";
+
+  if (dryRun) {
+    const previewPath = `tmp_preview/${ownerId}_${entryDate}_${Date.now()}.png`;
+    const { error: previewUpErr } = await supabase.storage
+      .from("illustrations")
+      .upload(previewPath, processedBytes, {
+        contentType: cutoutApplied ? "image/png" : rawContentType,
+        upsert: true,
+      });
+    if (previewUpErr) return { error: `Preview upload error: ${previewUpErr.message}` };
+    const { data: signed } = await supabase.storage
+      .from("illustrations")
+      .createSignedUrl(previewPath, 600);
+    return { path: previewPath, signedPreviewUrl: signed?.signedUrl ?? null };
+  }
+
+  const rawPath = `solo/${ownerId}/${entryDate}_raw_${Date.now()}.${rawExt}`;
+  const processedPath = `solo/${ownerId}/${entryDate}_cutout_${Date.now()}.png`;
+
+  await supabase.storage
+    .from("illustrations")
+    .upload(rawPath, rawBytes, { contentType: rawContentType, upsert: true });
+
+  const { error: upErr } = await supabase.storage
+    .from("illustrations")
+    .upload(processedPath, processedBytes, {
+      contentType: cutoutApplied ? "image/png" : rawContentType,
+      upsert: true,
+    });
+  if (upErr) return { error: `Storage upload error: ${upErr.message}` };
+
+  let targetExistingId = existingId;
+  if (!targetExistingId) {
+    const { data: cur } = await supabase
+      .from("daily_illustrations")
+      .select("id")
+      .eq("entry_date", entryDate)
+      .eq("owner_id", ownerId)
+      .eq("illustration_variant", "solo")
+      .maybeSingle();
+    targetExistingId = cur?.id ?? null;
+  }
+
+  if (targetExistingId) {
+    await supabase
+      .from("daily_illustrations")
+      .update({
+        quote_id: quoteId,
+        quote_text_snapshot: quoteText,
+        holiday_tag: holidayTag,
+        prompt_script: sceneScript,
+        raw_image_url: rawPath,
+        processed_png_url: processedPath,
+        status: "approved",
+        model_used: modelUsed,
+      })
+      .eq("id", targetExistingId);
+  } else {
+    const { error: insErr } = await supabase.from("daily_illustrations").insert({
+      room_id: null,
+      owner_id: ownerId,
+      entry_date: entryDate,
+      illustration_variant: "solo",
+      quote_id: quoteId,
+      quote_text_snapshot: quoteText,
+      holiday_tag: holidayTag,
+      prompt_script: sceneScript,
+      raw_image_url: rawPath,
+      processed_png_url: processedPath,
+      status: "approved",
+      reroll_count: 0,
+      model_used: modelUsed,
+    });
+    if (insErr) return { error: `DB insert error: ${insErr.message}` };
+  }
+
+  return { path: processedPath };
+}
+
 async function generateAndStoreSoloTransparentScene(params: {
   supabase: ReturnType<typeof getServiceClient>;
   apiKey: string;
@@ -262,6 +435,8 @@ async function generateAndStoreSoloTransparentScene(params: {
   characterPromptDesc: string | null;
   forceOverwrite?: boolean;
   dryRun?: boolean;
+  imageModelOverride?: string | null;
+  promptScriptOverride?: string | null;
 }): Promise<{
   skipped?: boolean;
   path?: string;
@@ -284,7 +459,11 @@ async function generateAndStoreSoloTransparentScene(params: {
     characterPromptDesc,
     forceOverwrite = false,
     dryRun = false,
+    imageModelOverride = null,
+    promptScriptOverride = null,
   } = params;
+
+  const activeImageModel = imageModelOverride || IMAGE_MODEL;
 
   // Idempotency check (bypassed when forceOverwrite or dryRun)
   const { data: existing } = dryRun
@@ -315,34 +494,20 @@ async function generateAndStoreSoloTransparentScene(params: {
     }
   }
 
-  const sceneScript = await buildSoloSceneScript(
-    apiKey,
-    quoteText,
-    holidayTag,
-    characterPromptDesc,
-    quoteStyle,
-  );
+  const sceneScript =
+    promptScriptOverride ||
+    (await buildSoloSceneScript(
+      apiKey,
+      quoteText,
+      holidayTag,
+      characterPromptDesc,
+      quoteStyle,
+    ));
 
-  const userTraitOverride = characterPromptDesc?.trim()
-    ? `\n- User Character Notes (HIGHEST PRIORITY — strictly obey all keep/exclude instructions): ${characterPromptDesc.trim()}`
-    : "";
-
-  const finalImagePrompt = `
-Create a charming hand-drawn calendar vignette illustration of ONE solo character strictly matching the provided reference character sheet.
-Scene: ${sceneScript}
-
-Character Identity & Reference-Locking Rules:
-- Strictly preserve the EXACT character design, body silhouette, facial style, proportions, and ALL signature headgear/accessories drawn on the reference character sheet (do NOT omit or alter any hat, cap, ears, glasses, or markings already shown on the reference character, unless explicitly excluded in User Character Notes below).${userTraitOverride}
-
-Style & Technical Constraints:
-- Consistent crisp black felt-tip ink outlines with delicate hand-drawn line details, charming cozy notebook doodle aesthetic.
-- Soft white character fills with sparse, tasteful low-saturation warm pastel accents (no heavy background fills or solid diorama bases).
-- Isolated centered composition on a PURE SOLID WHITE background (#FFFFFF) with generous clean margins on all four sides.
-- ABSOLUTELY NO TEXT, NO LETTERS, NO NUMBERS, NO CHINESE CHARACTERS, NO SIGNATURES, NO WATERMARKS, NO BORDERS.
-`.trim();
+  const finalImagePrompt = buildFinalSoloImagePrompt(sceneScript, characterPromptDesc);
 
   const genResp = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${IMAGE_MODEL}:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${activeImageModel}:generateContent?key=${apiKey}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -363,110 +528,34 @@ Style & Technical Constraints:
     return { error: `Gemini error ${genResp.status}: ${await genResp.text()}` };
   }
 
-  const genPayload = await genResp.json();
-  const outParts = (genPayload?.candidates?.[0]?.content?.parts ?? []) as Array<{
-    thought?: boolean;
-    inlineData?: { mimeType?: string; data?: string };
-  }>;
-  const thoughtImagesSkipped = outParts.filter(
-    (p) => p.thought && p.inlineData?.data,
-  ).length;
-  const finalImageParts = outParts.filter(
-    (p) => !p.thought && p.inlineData?.data,
-  );
-  const imgPart = finalImageParts[finalImageParts.length - 1];
-  if (!imgPart?.inlineData?.data) {
+  const genPayload = (await genResp.json()) as Record<string, unknown>;
+  const { imgPart, thoughtImagesSkipped } = extractFinalImagePart(genPayload);
+  if (!imgPart?.data) {
     return { error: "Gemini returned empty non-thought image payload" };
   }
 
-  const rawBytes = decodeBase64ToBytes(imgPart.inlineData.data);
+  const persisted = await persistSoloCutoutAndDb({
+    supabase,
+    entryDate,
+    ownerId,
+    quoteId,
+    quoteText,
+    holidayTag,
+    sceneScript,
+    imgPart,
+    modelUsed: activeImageModel,
+    existingId: existing?.id ?? null,
+    dryRun,
+  });
 
-  // Automatic exterior-white Flood-Fill transparent cutout (handles JPEG & PNG from Gemini)
-  let processedBytes = rawBytes;
-  let cutoutApplied = false;
-  try {
-    processedBytes = removeOuterWhiteFromImage(rawBytes, {
-      whiteThreshold: 232,
-      softFeatherRange: 20,
-      cropPadding: 12,
-    });
-    cutoutApplied = true;
-  } catch (cutoutErr) {
-    console.error("Cutout failed, falling back to raw image:", cutoutErr);
-  }
-
-  const rawExt = imgPart.inlineData.mimeType === "image/jpeg" ? "jpg" : "png";
-  const rawContentType = imgPart.inlineData.mimeType || "image/png";
-  const rawPath = `solo/${ownerId}/${entryDate}_raw_${Date.now()}.${rawExt}`;
-  const processedPath = `solo/${ownerId}/${entryDate}_cutout_${Date.now()}.png`;
-
-  if (dryRun) {
-    const previewPath = `tmp_preview/${ownerId}_${entryDate}_${Date.now()}.png`;
-    const { error: previewUpErr } = await supabase.storage
-      .from("illustrations")
-      .upload(previewPath, processedBytes, {
-        contentType: cutoutApplied ? "image/png" : rawContentType,
-        upsert: true,
-      });
-    if (previewUpErr) return { error: `Preview upload error: ${previewUpErr.message}` };
-    const { data: signed } = await supabase.storage
-      .from("illustrations")
-      .createSignedUrl(previewPath, 600);
-    return {
-      path: previewPath,
-      signedPreviewUrl: signed?.signedUrl ?? null,
-      promptScript: sceneScript,
-      quoteText,
-      thoughtImagesSkipped,
-    };
-  }
-
-  await supabase.storage
-    .from("illustrations")
-    .upload(rawPath, rawBytes, { contentType: rawContentType, upsert: true });
-
-  const { error: upErr } = await supabase.storage
-    .from("illustrations")
-    .upload(processedPath, processedBytes, {
-      contentType: cutoutApplied ? "image/png" : rawContentType,
-      upsert: true,
-    });
-  if (upErr) return { error: `Storage upload error: ${upErr.message}` };
-
-  if (existing?.id) {
-    await supabase
-      .from("daily_illustrations")
-      .update({
-        quote_id: quoteId,
-        quote_text_snapshot: quoteText,
-        holiday_tag: holidayTag,
-        prompt_script: sceneScript,
-        raw_image_url: rawPath,
-        processed_png_url: processedPath,
-        status: "approved",
-        model_used: IMAGE_MODEL,
-      })
-      .eq("id", existing.id);
-  } else {
-    const { error: insErr } = await supabase.from("daily_illustrations").insert({
-      room_id: null,
-      owner_id: ownerId,
-      entry_date: entryDate,
-      illustration_variant: "solo",
-      quote_id: quoteId,
-      quote_text_snapshot: quoteText,
-      holiday_tag: holidayTag,
-      prompt_script: sceneScript,
-      raw_image_url: rawPath,
-      processed_png_url: processedPath,
-      status: "approved",
-      reroll_count: 0,
-      model_used: IMAGE_MODEL,
-    });
-    if (insErr) return { error: `DB insert error: ${insErr.message}` };
-  }
-
-  return { path: processedPath };
+  if (persisted.error) return { error: persisted.error };
+  return {
+    path: persisted.path,
+    signedPreviewUrl: persisted.signedPreviewUrl,
+    promptScript: sceneScript,
+    quoteText,
+    thoughtImagesSkipped,
+  };
 }
 
 Deno.serve(async (req) => {
@@ -684,7 +773,7 @@ Deno.serve(async (req) => {
     }
   }
 
-  // Path B: Cron / Service-Role scheduled batch execution
+  // Path B: Cron / Service-Role scheduled execution (Batch Submit / Batch Collect / Real-Time Fallback)
   if (!isCronAuthorized) {
     return errorResponse("Unauthorized scheduler request", 401);
   }
@@ -694,6 +783,10 @@ Deno.serve(async (req) => {
   let forceOverwrite = false;
   let dryRun = false;
   let quoteTextOverride: string | null = null;
+  let imageModelOverride: string | null = null;
+  let promptScriptOverride: string | null = null;
+  const cronAction = typeof body?.action === "string" ? body.action : "realtime";
+
   if (typeof body?.entry_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.entry_date)) {
     targetDateOverride = body.entry_date;
   }
@@ -709,12 +802,156 @@ Deno.serve(async (req) => {
   if (typeof body?.quote_text_override === "string" && body.quote_text_override.trim().length > 0) {
     quoteTextOverride = body.quote_text_override.trim();
   }
+  if (typeof body?.image_model_override === "string" && body.image_model_override.trim().length > 0) {
+    imageModelOverride = body.image_model_override.trim();
+  }
+  if (typeof body?.prompt_script_override === "string" && body.prompt_script_override.trim().length > 0) {
+    promptScriptOverride = body.prompt_script_override.trim();
+  }
   if (typeof body?.cleanup_preview_path === "string" && body.cleanup_preview_path.startsWith("tmp_preview/")) {
     await supabase.storage.from("illustrations").remove([body.cleanup_preview_path]);
     return jsonResponse({ cleaned: true, path: body.cleanup_preview_path });
   }
 
+  // Sub-path B1: Collect completed Gemini Batch API jobs (50% cost reduction, exits fast when idle)
+  if (cronAction === "batch_collect") {
+    const { data: pendingBatches } = await supabase
+      .from("ai_scene_batches")
+      .select("id, entry_date, batch_name, model_used, request_items, created_at")
+      .eq("status", "submitted")
+      .order("created_at", { ascending: true });
+
+    if (!pendingBatches || pendingBatches.length === 0) {
+      return jsonResponse({ action: "batch_collect", pending_batches: 0 });
+    }
+
+    const collectSummary = {
+      action: "batch_collect",
+      checked: pendingBatches.length,
+      completed_batches: 0,
+      still_running: 0,
+      images_saved: 0,
+      errors: [] as string[],
+    };
+
+    for (const batch of pendingBatches) {
+      const resourcePath = batch.batch_name.startsWith("batches/")
+        ? batch.batch_name
+        : `batches/${batch.batch_name}`;
+      const pollResp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/${resourcePath}?key=${apiKey}`,
+        { method: "GET" },
+      );
+
+      if (!pollResp.ok) {
+        collectSummary.errors.push(`poll ${batch.batch_name}: HTTP ${pollResp.status}`);
+        continue;
+      }
+
+      const op = (await pollResp.json()) as Record<string, unknown>;
+      const metadata = (op.metadata ?? {}) as Record<string, unknown>;
+      const rawState = String(op.state ?? metadata.state ?? "");
+      const isDone = op.done === true || /SUCCEEDED|FAILED|CANCELLED|EXPIRED|DONE/i.test(rawState);
+
+      if (!isDone) {
+        collectSummary.still_running += 1;
+        continue;
+      }
+
+      const isFailed =
+        Boolean(op.error) || /FAILED|CANCELLED|EXPIRED/i.test(rawState);
+
+      if (isFailed) {
+        const errText = JSON.stringify(op.error ?? rawState);
+        await supabase
+          .from("ai_scene_batches")
+          .update({
+            status: /EXPIRED/i.test(rawState) ? "expired" : "failed",
+            error_message: errText,
+            completed_at: new Date().toISOString(),
+          })
+          .eq("id", batch.id);
+        collectSummary.errors.push(`batch ${batch.batch_name} failed: ${errText}`);
+        continue;
+      }
+
+      // Extract inlined responses across REST response shape variants
+      const opResponse = (op.response ?? {}) as Record<string, unknown>;
+      const destObj = (op.dest ?? {}) as Record<string, unknown>;
+      const destinationsArr = (op.destinations ?? []) as Array<Record<string, unknown>>;
+      const rawRespList = (
+        (opResponse.inlinedResponses as Record<string, unknown> | undefined)?.inlinedResponses ??
+        (opResponse.inlinedResponses as Record<string, unknown> | undefined)?.responses ??
+        (destObj.inlinedResponses as Record<string, unknown> | undefined)?.inlinedResponses ??
+        (destinationsArr[0]?.inlinedResponses as Record<string, unknown> | undefined)?.responses ??
+        (destinationsArr[0]?.inlinedResponses as Record<string, unknown> | undefined)?.inlinedResponses ??
+        []
+      ) as Array<{
+        response?: Record<string, unknown>;
+        error?: unknown;
+        metadata?: { key?: string };
+      }>;
+
+      const items = (batch.request_items ?? []) as Array<{
+        owner_id: string;
+        quote_id: string | null;
+        quote_text: string;
+        holiday_tag: string | null;
+        prompt_script: string;
+      }>;
+      const itemByOwner = new Map(items.map((it) => [it.owner_id, it]));
+
+      let batchSaved = 0;
+      for (let i = 0; i < rawRespList.length; i += 1) {
+        const entry = rawRespList[i];
+        const keyOwnerId = entry?.metadata?.key;
+        const item = (keyOwnerId ? itemByOwner.get(keyOwnerId) : undefined) ?? items[i];
+        if (!item) continue;
+        if (entry?.error || !entry?.response) {
+          collectSummary.errors.push(`batch item ${item.owner_id}: ${JSON.stringify(entry?.error ?? "empty response")}`);
+          continue;
+        }
+        const { imgPart } = extractFinalImagePart(entry.response);
+        if (!imgPart?.data) {
+          collectSummary.errors.push(`batch item ${item.owner_id}: empty non-thought image`);
+          continue;
+        }
+        const saved = await persistSoloCutoutAndDb({
+          supabase,
+          entryDate: batch.entry_date,
+          ownerId: item.owner_id,
+          quoteId: item.quote_id,
+          quoteText: item.quote_text,
+          holidayTag: item.holiday_tag,
+          sceneScript: item.prompt_script,
+          imgPart,
+          modelUsed: `${batch.model_used}:batch`,
+        });
+        if (saved.error) {
+          collectSummary.errors.push(`batch save ${item.owner_id}: ${saved.error}`);
+        } else {
+          batchSaved += 1;
+          collectSummary.images_saved += 1;
+        }
+      }
+
+      await supabase
+        .from("ai_scene_batches")
+        .update({
+          status: batchSaved > 0 || items.length === 0 ? "succeeded" : "failed",
+          succeeded_count: batchSaved,
+          error_message: batchSaved === 0 && items.length > 0 ? "No images extracted from batch response" : null,
+          completed_at: new Date().toISOString(),
+        })
+        .eq("id", batch.id);
+      collectSummary.completed_batches += 1;
+    }
+
+    return jsonResponse(collectSummary);
+  }
+
   const entryDate = targetDateOverride ?? getTomorrowIso("Asia/Taipei");
+  const effectiveImageModel = imageModelOverride || IMAGE_MODEL;
 
   const { data: quotesData } = await supabase
     .from("quotes")
@@ -723,9 +960,263 @@ Deno.serve(async (req) => {
     .order("text", { ascending: true });
   const quotesPool = quotesData ?? [];
 
+  // Fetch either the single requested user (on character creation) or all users (nightly/batch cron)
+  let profilesQuery = supabase
+    .from("profiles")
+    .select("id, birthday, quote_style, character_sheet_url, raw_cutout_url, character_prompt_desc");
+  if (targetUserId) {
+    profilesQuery = profilesQuery.eq("id", targetUserId);
+  }
+  const { data: allProfiles } = await profilesQuery;
+
+  // Sub-path B2: Submit Multi-User Gemini Batch API Job (50% cost reduction)
+  if (cronAction === "batch_submit") {
+    const batchSummary = {
+      action: "batch_submit",
+      entry_date: entryDate,
+      model_used: effectiveImageModel,
+      batches_submitted: 0,
+      users_queued: 0,
+      skipped: 0,
+      batch_names: [] as string[],
+      errors: [] as string[],
+    };
+
+    // Skip users who already have an approved solo illustration OR an active submitted batch for entryDate
+    const [{ data: existingIllus }, { data: existingBatches }] = await Promise.all([
+      supabase
+        .from("daily_illustrations")
+        .select("owner_id")
+        .eq("entry_date", entryDate)
+        .eq("illustration_variant", "solo")
+        .eq("status", "approved"),
+      supabase
+        .from("ai_scene_batches")
+        .select("request_items")
+        .eq("entry_date", entryDate)
+        .eq("status", "submitted"),
+    ]);
+
+    const alreadyDoneOwners = new Set<string>((existingIllus ?? []).map((r) => r.owner_id));
+    for (const b of existingBatches ?? []) {
+      const items = (b.request_items ?? []) as Array<{ owner_id?: string }>;
+      for (const it of items) {
+        if (it.owner_id) alreadyDoneOwners.add(it.owner_id);
+      }
+    }
+
+    interface PreparedBatchRequest {
+      meta: {
+        owner_id: string;
+        quote_id: string | null;
+        quote_text: string;
+        holiday_tag: string | null;
+        prompt_script: string;
+      };
+      inlinedRequest: Record<string, unknown>;
+      approxBytes: number;
+    }
+
+    const prepared: PreparedBatchRequest[] = [];
+
+    for (const profile of allProfiles ?? []) {
+      if (!forceOverwrite && alreadyDoneOwners.has(profile.id)) {
+        batchSummary.skipped += 1;
+        continue;
+      }
+
+      const { data: memberships } = await supabase
+        .from("room_members")
+        .select("room_id, rooms(id, status, anniversary_date)")
+        .eq("user_id", profile.id);
+
+      const activeRoom = (memberships ?? [])
+        .map((m) => m.rooms as unknown as { id: string; status: string; anniversary_date: string | null } | null)
+        .find((r) => r && r.status !== "archived");
+
+      const { data: personalAnnivs } = await supabase
+        .from("room_anniversaries")
+        .select("anniversary_date")
+        .eq("owner_id", profile.id);
+
+      const roomAnnivs = activeRoom
+        ? (
+            await supabase
+              .from("room_anniversaries")
+              .select("anniversary_date")
+              .eq("room_id", activeRoom.id)
+          ).data ?? []
+        : [];
+
+      const allAnnivs = [
+        ...(personalAnnivs ?? []),
+        ...roomAnnivs,
+        ...(activeRoom?.anniversary_date ? [{ anniversary_date: activeRoom.anniversary_date }] : []),
+      ];
+
+      const holidayTag = resolveHolidayTag({
+        dateIso: entryDate,
+        anniversaries: allAnnivs,
+        birthday: profile.birthday,
+      });
+
+      const [{ data: recentIllus }, seasonalHistoryRes] = await Promise.all([
+        supabase
+          .from("daily_illustrations")
+          .select("quote_text_snapshot")
+          .eq("owner_id", profile.id)
+          .neq("entry_date", entryDate)
+          .order("entry_date", { ascending: false })
+          .limit(180),
+        holidayTag
+          ? supabase
+              .from("daily_illustrations")
+              .select("quote_text_snapshot")
+              .eq("owner_id", profile.id)
+              .eq("holiday_tag", holidayTag)
+              .neq("entry_date", entryDate)
+              .order("entry_date", { ascending: false })
+              .limit(6)
+          : Promise.resolve({ data: [] as Array<{ quote_text_snapshot: string | null }> }),
+      ]);
+
+      const recentQuoteTexts = new Set<string>(
+        [...(recentIllus ?? []), ...(seasonalHistoryRes.data ?? [])]
+          .map((r) => r.quote_text_snapshot)
+          .filter((t): t is string => Boolean(t)),
+      );
+
+      const pickedQuote = pickQuote(
+        quotesPool,
+        entryDate,
+        holidayTag,
+        profile.id,
+        recentQuoteTexts,
+        profile.quote_style,
+      );
+      const sceneScript = await buildSoloSceneScript(
+        apiKey,
+        pickedQuote.text,
+        holidayTag,
+        profile.character_prompt_desc ?? null,
+        profile.quote_style,
+      );
+      const finalImagePrompt = buildFinalSoloImagePrompt(
+        sceneScript,
+        profile.character_prompt_desc ?? null,
+      );
+
+      const refParts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+      const sheetPath = profile.character_sheet_url ?? profile.raw_cutout_url;
+      let refBase64Len = 0;
+      if (sheetPath) {
+        const { data: blob } = await supabase.storage.from("avatars").download(sheetPath);
+        if (blob) {
+          const b64 = encodeBytesToBase64(new Uint8Array(await blob.arrayBuffer()));
+          refBase64Len = b64.length;
+          refParts.push({ inlineData: { mimeType: "image/png", data: b64 } });
+        }
+      }
+
+      prepared.push({
+        meta: {
+          owner_id: profile.id,
+          quote_id: pickedQuote.id,
+          quote_text: pickedQuote.text,
+          holiday_tag: holidayTag,
+          prompt_script: sceneScript,
+        },
+        inlinedRequest: {
+          request: {
+            contents: [{ role: "user", parts: [...refParts, { text: finalImagePrompt }] }],
+            generationConfig: {
+              responseModalities: ["TEXT", "IMAGE"],
+              imageConfig: {
+                aspectRatio: "1:1",
+                imageSize: "1K",
+              },
+            },
+          },
+          metadata: { key: profile.id },
+        },
+        approxBytes: refBase64Len + finalImagePrompt.length + 1024,
+      });
+    }
+
+    // Chunk under 14 MB per inline batch (Gemini inline batch limit is 20 MB)
+    const MAX_CHUNK_BYTES = 14 * 1024 * 1024;
+    const chunks: PreparedBatchRequest[][] = [];
+    let currentChunk: PreparedBatchRequest[] = [];
+    let currentBytes = 0;
+    for (const reqItem of prepared) {
+      if (currentChunk.length > 0 && currentBytes + reqItem.approxBytes > MAX_CHUNK_BYTES) {
+        chunks.push(currentChunk);
+        currentChunk = [];
+        currentBytes = 0;
+      }
+      currentChunk.push(reqItem);
+      currentBytes += reqItem.approxBytes;
+    }
+    if (currentChunk.length > 0) chunks.push(currentChunk);
+
+    for (let idx = 0; idx < chunks.length; idx += 1) {
+      const chunk = chunks[idx];
+      const submitResp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${effectiveImageModel}:batchGenerateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            batch: {
+              displayName: `duo-calendar-${entryDate}-part${idx + 1}`,
+              inputConfig: {
+                requests: {
+                  requests: chunk.map((c) => c.inlinedRequest),
+                },
+              },
+            },
+          }),
+        },
+      );
+
+      if (!submitResp.ok) {
+        batchSummary.errors.push(
+          `chunk ${idx + 1} submit HTTP ${submitResp.status}: ${await submitResp.text()}`,
+        );
+        continue;
+      }
+
+      const submitData = (await submitResp.json()) as { name?: string };
+      if (!submitData?.name) {
+        batchSummary.errors.push(`chunk ${idx + 1}: missing batch name in response`);
+        continue;
+      }
+
+      const { error: dbErr } = await supabase.from("ai_scene_batches").insert({
+        entry_date: entryDate,
+        batch_name: submitData.name,
+        model_used: effectiveImageModel,
+        status: "submitted",
+        request_count: chunk.length,
+        request_items: chunk.map((c) => c.meta),
+      });
+
+      if (dbErr) {
+        batchSummary.errors.push(`chunk ${idx + 1} DB insert error: ${dbErr.message}`);
+      } else {
+        batchSummary.batches_submitted += 1;
+        batchSummary.users_queued += chunk.length;
+        batchSummary.batch_names.push(submitData.name);
+      }
+    }
+
+    return jsonResponse(batchSummary);
+  }
+
+  // Sub-path B3: Real-time execution (dry_run test, single-user onboarding, or 22:00 safety net)
   const summary = {
     entry_date: entryDate,
-    model_used: IMAGE_MODEL,
+    model_used: effectiveImageModel,
     dry_run: dryRun,
     solo_generated: 0,
     skipped: 0,
@@ -739,15 +1230,6 @@ Deno.serve(async (req) => {
     }>,
     errors: [] as string[],
   };
-
-  // Fetch either the single requested user (on character creation) or all users (nightly cron)
-  let profilesQuery = supabase
-    .from("profiles")
-    .select("id, birthday, quote_style, character_sheet_url, raw_cutout_url, character_prompt_desc");
-  if (targetUserId) {
-    profilesQuery = profilesQuery.eq("id", targetUserId);
-  }
-  const { data: allProfiles } = await profilesQuery;
 
   for (const profile of allProfiles ?? []) {
     // Gather user's personal anniversaries + active room's anniversaries (if linked)
@@ -841,6 +1323,8 @@ Deno.serve(async (req) => {
       characterPromptDesc: profile.character_prompt_desc ?? null,
       forceOverwrite,
       dryRun,
+      imageModelOverride,
+      promptScriptOverride,
     });
 
     if (soloRes.skipped) summary.skipped += 1;
