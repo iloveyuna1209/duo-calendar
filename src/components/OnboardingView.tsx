@@ -213,14 +213,14 @@ export function OnboardingView({
 
             <div className="field">
               <label htmlFor="onboard-char-desc" className="field-label">
-                角色特徵備註（選填）
+                角色特徵備註（選填，可指定保留或排除配飾）
               </label>
               <input
                 id="onboard-char-desc"
                 type="text"
                 className="input"
-                maxLength={80}
-                placeholder="例如：圓框眼鏡、橘白毛色、常戴米色圍巾"
+                maxLength={120}
+                placeholder="例：保留藍色小睡帽；或「只要角色本體，拿掉原圖眼鏡與包包」"
                 value={charDesc}
                 onChange={(e) => setCharDesc(e.target.value)}
               />

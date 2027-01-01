@@ -8,7 +8,7 @@ import {
 } from "../_shared/supabase.ts";
 
 const SHEET_MODEL =
-  Deno.env.get("GEMINI_SHEET_MODEL") ?? "gemini-nano-banana-3";
+  Deno.env.get("GEMINI_SHEET_MODEL") ?? "gemini-3-pro-image";
 
 function todayInTimezone(timezone = "Asia/Taipei"): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -24,10 +24,11 @@ function todayInTimezone(timezone = "Asia/Taipei"): string {
 }
 
 const CHARACTER_SHEET_PROMPT = `
-Convert the subject in the reference photo into a super-cute minimalist hand-drawn ink doodle mascot character sheet.
+Convert the subject in the reference photo into a super-cute hand-drawn ink doodle mascot character sheet.
 Requirements:
-- Style: clean black hand-drawn felt-tip pen outlines, soft rounded chubby proportions (similar to cozy Taiwanese / Japanese desk calendar doodle mascots), mostly white fill with at most 1-2 muted pastel accent colors preserving recognizable traits of the subject.
+- Style: clean black hand-drawn felt-tip pen outlines, soft rounded chubby proportions (similar to cozy Taiwanese / Japanese desk calendar doodle mascots), soft white fill with tasteful low-saturation pastel accent colors preserving recognizable traits of the subject.
 - Layout: pure solid white background (#FFFFFF), showing 2 clear views side by side (front view on left, slight 3/4 happy view on right) with generous white margin.
+- If user character notes specify traits or accessories to KEEP or EXCLUDE (e.g., keep only the mascot body and remove glasses/bags/clothes from the photo), strictly follow those notes with highest priority.
 - STRICTLY NO TEXT, NO LETTERS, NO NUMBERS, NO LABELS, NO WATERMARKS, NO FRAMES.
 `.trim();
 
@@ -60,8 +61,8 @@ Deno.serve(async (req) => {
     const rawBytes = new Uint8Array(await blob.arrayBuffer());
     const rawB64 = encodeBytesToBase64(rawBytes);
 
-    const promptText = character_prompt_desc
-      ? `${CHARACTER_SHEET_PROMPT}\nAdditional traits to preserve: ${character_prompt_desc}`
+    const promptText = character_prompt_desc?.trim()
+      ? `${CHARACTER_SHEET_PROMPT}\nUser character notes (HIGHEST PRIORITY — strictly obey all keep/exclude instructions): ${character_prompt_desc.trim()}`
       : CHARACTER_SHEET_PROMPT;
 
     const geminiResp = await fetch(
@@ -80,7 +81,11 @@ Deno.serve(async (req) => {
             },
           ],
           generationConfig: {
-            responseModalities: ["IMAGE"],
+            responseModalities: ["TEXT", "IMAGE"],
+            imageConfig: {
+              aspectRatio: "1:1",
+              imageSize: "1K",
+            },
           },
         }),
       },
@@ -92,8 +97,12 @@ Deno.serve(async (req) => {
     }
 
     const payload = await geminiResp.json();
-    const parts = payload?.candidates?.[0]?.content?.parts ?? [];
-    const imgPart = parts.find((p: { inlineData?: { data?: string } }) => p.inlineData?.data);
+    const parts = (payload?.candidates?.[0]?.content?.parts ?? []) as Array<{
+      thought?: boolean;
+      inlineData?: { data?: string };
+    }>;
+    const finalImageParts = parts.filter((p) => !p.thought && p.inlineData?.data);
+    const imgPart = finalImageParts[finalImageParts.length - 1];
     if (!imgPart?.inlineData?.data) {
       return errorResponse("Gemini returned no image data", 502);
     }

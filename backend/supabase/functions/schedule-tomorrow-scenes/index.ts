@@ -27,7 +27,7 @@ import {
 const DIRECTOR_MODEL =
   Deno.env.get("GEMINI_DIRECTOR_MODEL") ?? "gemini-3.8-flash";
 const IMAGE_MODEL =
-  Deno.env.get("GEMINI_IMAGE_MODEL") ?? "gemini-nano-banana-3";
+  Deno.env.get("GEMINI_IMAGE_MODEL") ?? "gemini-3-pro-image";
 
 const FALLBACK_QUOTES = [
   "慢慢來也沒關係，每一步都在算數。",
@@ -191,21 +191,28 @@ async function buildSoloSceneScript(
       ? "Playful, deadpan, relatable humorous vibe matching the witty office/life quote (still cute and charming)."
       : "Warm, gentle, cozy encouraging vibe.";
 
+  const userNotesBlock = characterPromptDesc?.trim()
+    ? `- User character notes (HIGHEST PRIORITY — strictly obey all keep/exclude instructions): "${characterPromptDesc.trim()}"`
+    : `- User character notes: none (keep the character's exact existing appearance and headgear from the reference sheet untouched)`;
+
   const directorPrompt = `
-You are an illustration art director for a cozy minimalist hand-drawn desk calendar.
-Convert the following Traditional Chinese quote into ONE short, concrete, adorable visual scene description in English (max 65 words).
+You are an illustration art director for a cozy hand-drawn desk calendar.
+Convert the following Traditional Chinese quote into ONE vivid, detailed, adorable visual scene description in English (110 to 145 words).
 
 Inputs:
 - Quote: "${quoteText}"
 - Tone: ${toneHint}
 - Holiday tag: ${holidayTag ?? "none"}
-- Cast: ONE cute solo mascot character (strictly following the provided character reference image${characterPromptDesc ? `; character traits: ${characterPromptDesc}` : ""})
+- Cast: ONE cute solo mascot character (strictly following the provided character reference image)
+${userNotesBlock}
 
 Strict Rules:
-1. Describe concrete poses, facial expressions, and 2-4 charming hand-drawn props.
-2. If holiday tag is present, weave subtle festive props naturally into the scene.
-3. NEVER include any text, letters, numbers, speech bubble words, or signs with writing.
-4. Keep the scene centered with generous clean white background margin so it works as a transparent sticker illustration.
+1. Keep the exact airy, charming hand-drawn notebook doodle feeling — do NOT create a heavy solid floor island, enclosed room background, or framed diorama base.
+2. Preserve the mascot's existing signature appearance and headgear from the reference image; do NOT replace or remove its hat/ears/accessories unless explicitly excluded in User character notes.
+3. Enrich the storytelling through expressive body posture, nuanced facial micro-expressions, tiny accessory/clothing textures (like knit stitches or soft creases), and 4-6 thoughtfully arranged small hand-drawn props and delicate floating accents (steam wisps, tiny sparkles, petals, or festive tokens) that echo the quote's emotional story.
+4. If holiday tag is present, weave charming festive props naturally into the character's action and surrounding sparse accents.
+5. NEVER include any text, letters, numbers, speech bubble words, or signs with writing.
+6. Keep the composition centered with generous pure solid white background margin on all four sides so it cutouts cleanly as a transparent sticker.
 Output ONLY the English scene description.
 `.trim();
 
@@ -254,7 +261,16 @@ async function generateAndStoreSoloTransparentScene(params: {
   sheetPath: string | null;
   characterPromptDesc: string | null;
   forceOverwrite?: boolean;
-}): Promise<{ skipped?: boolean; path?: string; error?: string }> {
+  dryRun?: boolean;
+}): Promise<{
+  skipped?: boolean;
+  path?: string;
+  signedPreviewUrl?: string | null;
+  promptScript?: string;
+  quoteText?: string;
+  thoughtImagesSkipped?: number;
+  error?: string;
+}> {
   const {
     supabase,
     apiKey,
@@ -267,18 +283,21 @@ async function generateAndStoreSoloTransparentScene(params: {
     sheetPath,
     characterPromptDesc,
     forceOverwrite = false,
+    dryRun = false,
   } = params;
 
-  // Idempotency check (bypassed when user just created/updated their character sheet)
-  const { data: existing } = await supabase
-    .from("daily_illustrations")
-    .select("id, status, processed_png_url")
-    .eq("entry_date", entryDate)
-    .eq("owner_id", ownerId)
-    .eq("illustration_variant", "solo")
-    .maybeSingle();
+  // Idempotency check (bypassed when forceOverwrite or dryRun)
+  const { data: existing } = dryRun
+    ? { data: null }
+    : await supabase
+        .from("daily_illustrations")
+        .select("id, status, processed_png_url")
+        .eq("entry_date", entryDate)
+        .eq("owner_id", ownerId)
+        .eq("illustration_variant", "solo")
+        .maybeSingle();
 
-  if (!forceOverwrite && existing && existing.status === "approved" && existing.processed_png_url) {
+  if (!dryRun && !forceOverwrite && existing && existing.status === "approved" && existing.processed_png_url) {
     return { skipped: true, path: existing.processed_png_url };
   }
 
@@ -304,13 +323,20 @@ async function generateAndStoreSoloTransparentScene(params: {
     quoteStyle,
   );
 
+  const userTraitOverride = characterPromptDesc?.trim()
+    ? `\n- User Character Notes (HIGHEST PRIORITY — strictly obey all keep/exclude instructions): ${characterPromptDesc.trim()}`
+    : "";
+
   const finalImagePrompt = `
-Create a minimalist hand-drawn calendar vignette illustration of ONE solo character based strictly on the reference image (if provided).
+Create a charming hand-drawn calendar vignette illustration of ONE solo character strictly matching the provided reference character sheet.
 Scene: ${sceneScript}
 
+Character Identity & Reference-Locking Rules:
+- Strictly preserve the EXACT character design, body silhouette, facial style, proportions, and ALL signature headgear/accessories drawn on the reference character sheet (do NOT omit or alter any hat, cap, ears, glasses, or markings already shown on the reference character, unless explicitly excluded in User Character Notes below).${userTraitOverride}
+
 Style & Technical Constraints:
-- Consistent crisp black felt-tip ink outlines, charming hand-drawn cozy notebook doodle aesthetic.
-- Soft white character fills with only sparse, low-saturation warm pastel accents.
+- Consistent crisp black felt-tip ink outlines with delicate hand-drawn line details, charming cozy notebook doodle aesthetic.
+- Soft white character fills with sparse, tasteful low-saturation warm pastel accents (no heavy background fills or solid diorama bases).
 - Isolated centered composition on a PURE SOLID WHITE background (#FFFFFF) with generous clean margins on all four sides.
 - ABSOLUTELY NO TEXT, NO LETTERS, NO NUMBERS, NO CHINESE CHARACTERS, NO SIGNATURES, NO WATERMARKS, NO BORDERS.
 `.trim();
@@ -322,7 +348,13 @@ Style & Technical Constraints:
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [...refParts, { text: finalImagePrompt }] }],
-        generationConfig: { responseModalities: ["IMAGE"] },
+        generationConfig: {
+          responseModalities: ["TEXT", "IMAGE"],
+          imageConfig: {
+            aspectRatio: "1:1",
+            imageSize: "1K",
+          },
+        },
       }),
     },
   );
@@ -332,12 +364,19 @@ Style & Technical Constraints:
   }
 
   const genPayload = await genResp.json();
-  const outParts = genPayload?.candidates?.[0]?.content?.parts ?? [];
-  const imgPart = outParts.find(
-    (p: { inlineData?: { data?: string } }) => p.inlineData?.data,
+  const outParts = (genPayload?.candidates?.[0]?.content?.parts ?? []) as Array<{
+    thought?: boolean;
+    inlineData?: { mimeType?: string; data?: string };
+  }>;
+  const thoughtImagesSkipped = outParts.filter(
+    (p) => p.thought && p.inlineData?.data,
+  ).length;
+  const finalImageParts = outParts.filter(
+    (p) => !p.thought && p.inlineData?.data,
   );
+  const imgPart = finalImageParts[finalImageParts.length - 1];
   if (!imgPart?.inlineData?.data) {
-    return { error: "Gemini returned empty image payload" };
+    return { error: "Gemini returned empty non-thought image payload" };
   }
 
   const rawBytes = decodeBase64ToBytes(imgPart.inlineData.data);
@@ -360,6 +399,27 @@ Style & Technical Constraints:
   const rawContentType = imgPart.inlineData.mimeType || "image/png";
   const rawPath = `solo/${ownerId}/${entryDate}_raw_${Date.now()}.${rawExt}`;
   const processedPath = `solo/${ownerId}/${entryDate}_cutout_${Date.now()}.png`;
+
+  if (dryRun) {
+    const previewPath = `tmp_preview/${ownerId}_${entryDate}_${Date.now()}.png`;
+    const { error: previewUpErr } = await supabase.storage
+      .from("illustrations")
+      .upload(previewPath, processedBytes, {
+        contentType: cutoutApplied ? "image/png" : rawContentType,
+        upsert: true,
+      });
+    if (previewUpErr) return { error: `Preview upload error: ${previewUpErr.message}` };
+    const { data: signed } = await supabase.storage
+      .from("illustrations")
+      .createSignedUrl(previewPath, 600);
+    return {
+      path: previewPath,
+      signedPreviewUrl: signed?.signedUrl ?? null,
+      promptScript: sceneScript,
+      quoteText,
+      thoughtImagesSkipped,
+    };
+  }
 
   await supabase.storage
     .from("illustrations")
@@ -632,6 +692,8 @@ Deno.serve(async (req) => {
   let targetDateOverride: string | null = null;
   let targetUserId: string | null = null;
   let forceOverwrite = false;
+  let dryRun = false;
+  let quoteTextOverride: string | null = null;
   if (typeof body?.entry_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.entry_date)) {
     targetDateOverride = body.entry_date;
   }
@@ -640,6 +702,16 @@ Deno.serve(async (req) => {
   }
   if (body?.force_overwrite === true) {
     forceOverwrite = true;
+  }
+  if (body?.dry_run === true) {
+    dryRun = true;
+  }
+  if (typeof body?.quote_text_override === "string" && body.quote_text_override.trim().length > 0) {
+    quoteTextOverride = body.quote_text_override.trim();
+  }
+  if (typeof body?.cleanup_preview_path === "string" && body.cleanup_preview_path.startsWith("tmp_preview/")) {
+    await supabase.storage.from("illustrations").remove([body.cleanup_preview_path]);
+    return jsonResponse({ cleaned: true, path: body.cleanup_preview_path });
   }
 
   const entryDate = targetDateOverride ?? getTomorrowIso("Asia/Taipei");
@@ -653,8 +725,18 @@ Deno.serve(async (req) => {
 
   const summary = {
     entry_date: entryDate,
+    model_used: IMAGE_MODEL,
+    dry_run: dryRun,
     solo_generated: 0,
     skipped: 0,
+    previews: [] as Array<{
+      owner_id: string;
+      path?: string;
+      signed_preview_url?: string | null;
+      prompt_script?: string;
+      quote_text?: string;
+      thought_images_skipped?: number;
+    }>,
     errors: [] as string[],
   };
 
@@ -734,14 +816,16 @@ Deno.serve(async (req) => {
         .filter((t): t is string => Boolean(t)),
     );
 
-    const pickedQuote = pickQuote(
-      quotesPool,
-      entryDate,
-      holidayTag,
-      profile.id,
-      recentQuoteTexts,
-      profile.quote_style,
-    );
+    const pickedQuote = quoteTextOverride
+      ? { id: null, text: quoteTextOverride }
+      : pickQuote(
+          quotesPool,
+          entryDate,
+          holidayTag,
+          profile.id,
+          recentQuoteTexts,
+          profile.quote_style,
+        );
     const sheetPath = profile.character_sheet_url ?? profile.raw_cutout_url;
 
     const soloRes = await generateAndStoreSoloTransparentScene({
@@ -756,11 +840,24 @@ Deno.serve(async (req) => {
       sheetPath,
       characterPromptDesc: profile.character_prompt_desc ?? null,
       forceOverwrite,
+      dryRun,
     });
 
     if (soloRes.skipped) summary.skipped += 1;
     else if (soloRes.error) summary.errors.push(`user ${profile.id}: ${soloRes.error}`);
-    else summary.solo_generated += 1;
+    else {
+      summary.solo_generated += 1;
+      if (dryRun) {
+        summary.previews.push({
+          owner_id: profile.id,
+          path: soloRes.path,
+          signed_preview_url: soloRes.signedPreviewUrl,
+          prompt_script: soloRes.promptScript,
+          quote_text: soloRes.quoteText,
+          thought_images_skipped: soloRes.thoughtImagesSkipped,
+        });
+      }
+    }
   }
 
   return jsonResponse(summary);

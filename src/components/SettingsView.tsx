@@ -57,6 +57,7 @@ interface SettingsViewProps {
     daily_reminder_enabled?: boolean;
     daily_reminder_time?: string;
     quote_style?: QuoteStyle;
+    character_prompt_desc?: string | null;
     show_lunar?: boolean;
   }) => Promise<void>;
   onAddAnniversary: (title: string, date: string) => Promise<void>;
@@ -125,6 +126,7 @@ export function SettingsView({
   );
   const [charFileBlob, setCharFileBlob] = useState<Blob | null>(null);
   const [generatingSheet, setGeneratingSheet] = useState(false);
+  const [savingCharDesc, setSavingCharDesc] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   // Web Push notification state (iOS 16.4+ PWA / Android / Desktop)
@@ -309,6 +311,26 @@ export function SettingsView({
       });
     } finally {
       setGeneratingSheet(false);
+    }
+  };
+
+  const handleSaveCharDesc = async () => {
+    const trimmed = charDesc.trim();
+    const current = (profile.character_prompt_desc ?? '').trim();
+    if (trimmed === current) {
+      onNotify('特徵備註目前沒有變更');
+      return;
+    }
+    setSavingCharDesc(true);
+    try {
+      await onUpdateProfile({ character_prompt_desc: trimmed || null });
+      onNotify(
+        trimmed
+          ? '已儲存角色特徵備註，後續每日生圖將優先遵循！'
+          : '已清除角色特徵備註，將完全依角色設定圖繪製。',
+      );
+    } finally {
+      setSavingCharDesc(false);
     }
   };
 
@@ -983,17 +1005,31 @@ export function SettingsView({
 
         <div className="field">
           <label htmlFor="char-desc" className="field-label">
-            保留特徵備註（選填）
+            角色特徵備註（選填，支援保留或排除配飾）
           </label>
-          <input
-            id="char-desc"
-            type="text"
-            className="input"
-            maxLength={80}
-            placeholder="例如：圓框眼鏡、橘白毛色、常戴米色圍巾"
-            value={charDesc}
-            onChange={(e) => setCharDesc(e.target.value)}
-          />
+          <div className="task-input-row">
+            <input
+              id="char-desc"
+              type="text"
+              className="input"
+              maxLength={120}
+              placeholder="例：保留藍色小睡帽；或「只要角色本體，拿掉原圖眼鏡」"
+              value={charDesc}
+              onChange={(e) => setCharDesc(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ whiteSpace: 'nowrap' }}
+              disabled={savingCharDesc || charDesc.trim() === (profile.character_prompt_desc ?? '').trim()}
+              onClick={handleSaveCharDesc}
+            >
+              {savingCharDesc ? <Loader2 size={14} className="spin" /> : '儲存備註'}
+            </button>
+          </div>
+          <span className="section-hint">
+            免重傳照片即可單獨修改備註；備註內容會以最高優先權直通後續每日生圖提示詞。
+          </span>
         </div>
 
         <input

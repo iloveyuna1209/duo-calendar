@@ -816,6 +816,7 @@ export function App() {
     daily_reminder_enabled?: boolean;
     daily_reminder_time?: string;
     quote_style?: QuoteStyle;
+    character_prompt_desc?: string | null;
     show_lunar?: boolean;
   }) => {
     if (isDemo) {
